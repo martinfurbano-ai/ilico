@@ -385,3 +385,18 @@ button { font: inherit; color: inherit; }
 .md-tabla th, .md-tabla td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--linea); }
 .md-lista { padding-left: 1.2em; }
 details > summary { min-height: 44px; cursor: pointer; }
+
+/* Botón principal deshabilitado: neutro, sin el acento apagado que se ve sucio */
+.boton-primario[disabled] { background: var(--relleno-2); color: var(--tinta-3); box-shadow: none; opacity: 1; }
+
+/* Cambio de pantalla: el contenido entra corto y rápido (la barra lateral no se mueve) */
+.contenido { animation: entrar-vista 240ms var(--ease-out) both; }
+@keyframes entrar-vista { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Pedidos de W6 */
+.lista-limpia { list-style: none; padding: 0; margin: 0; }
+.fila-envuelta { flex-wrap: wrap; align-items: flex-start; }
+.fila-envuelta > .fuentes { flex-basis: 100%; }
+.texto-corrido { white-space: pre-line; }
+.enlace-subrayado { text-decoration: underline; text-underline-offset: 3px; }
+@media (min-width: 721px) { .tarjeta > a.boton { align-self: flex-start; } }

@@ -1,13 +1,844 @@
-//! /inicio: el Home de Mycelium para Sofía. STUB: lo implementa W6.
+//! /inicio: el Home de Mycelium para Sofía. La Bandeja del día, lo que viene hoy, los números
+//! del mes y la entrada a los tres casos de todos los días.
+//!
+//! Aquí también vive la lógica de aprobación (Aprobacion, FilaAccion, PanelDeAccion y AvisoAccion)
+//! que reutiliza /preguntale, para que aprobar algo se comporte igual en las dos pantallas.
 
-use crate::components::{AppShell, Encabezado};
-use leptos::prelude::*;
+use std::time::Duration;
+
+use leptos::{html, prelude::*};
+use memoria::fecha::{Fecha, HOY};
+use memoria::model::{Accion, Cita, Corpus, Etapa, TipoAccion, Tono};
+use memoria::motor;
+
+use crate::components::{
+    AppShell, Avatar, ChipFuente, Cifra, Encabezado, Estado, PanelAprobacion, Tarjeta,
+};
+use crate::estado::EstadoApp;
+
+/// Un cliente sin respuesta hace al menos este número de días cuenta como "se enfría".
+const DIAS_FRIO: i64 = 14;
+/// Último día de noviembre, para "faltan N días" de la meta de ventas.
+const CIERRE_DE_MES: Fecha = Fecha::new(2026, 11, 30);
+/// De dónde salen las cifras del mes (pie de los KPIs en el Home de Mycelium).
+const FUENTE_KPIS: &str = "Mane · actualizado hoy, 6:00";
+/// Detalle de la cita que el motor usa para la voz de Sofía en los borradores.
+const VOZ_DE_SOFIA: &str = "Tu forma de escribir";
+/// Espera antes de mover el foco al aviso: deja que el panel termine de cerrarse y devuelva el suyo.
+const ESPERA_FOCO: Duration = Duration::from_millis(80);
+
+// ---------------------------------------------------------------------------
+// Lógica pura (con pruebas nativas)
+// ---------------------------------------------------------------------------
+
+/// En qué punto está una acción de la Bandeja.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EstadoFila {
+    Pendiente,
+    Aprobada,
+    Descartada,
+}
+
+/// Una lista nueva con el id añadido (sin repetirlo).
+fn con_id(lista: &[String], id: &str) -> Vec<String> {
+    let mut nueva = sin_id(lista, id);
+    nueva.push(id.to_string());
+    nueva
+}
+
+/// Una lista nueva sin ese id.
+fn sin_id(lista: &[String], id: &str) -> Vec<String> {
+    lista.iter().filter(|x| x.as_str() != id).cloned().collect()
+}
+
+/// Estado de una acción según lo que Sofía ya aprobó o descartó.
+pub fn estado_fila(id: &str, aprobadas: &[String], descartadas: &[String]) -> EstadoFila {
+    if aprobadas.iter().any(|x| x == id) {
+        return EstadoFila::Aprobada;
+    }
+    if descartadas.iter().any(|x| x == id) {
+        return EstadoFila::Descartada;
+    }
+    EstadoFila::Pendiente
+}
+
+/// Ids de las acciones que siguen esperando el sí, en el orden de la Bandeja.
+pub fn ids_pendientes(
+    acciones: &[Accion],
+    aprobadas: &[String],
+    descartadas: &[String],
+) -> Vec<String> {
+    acciones
+        .iter()
+        .filter(|a| estado_fila(&a.id, aprobadas, descartadas) == EstadoFila::Pendiente)
+        .map(|a| a.id.clone())
+        .collect()
+}
+
+/// "3 cosas esperan tu sí." con singular y plural.
+fn texto_pendientes(n: usize) -> String {
+    match n {
+        0 => "No queda nada por aprobar.".to_string(),
+        1 => "1 cosa espera tu sí.".to_string(),
+        _ => format!("{n} cosas esperan tu sí."),
+    }
+}
+
+/// Nombre de la persona que decide (la acción guarda su id, por ejemplo "martin").
+pub fn nombre_dueno(c: &Corpus, id: &str) -> String {
+    if let Some(p) = c.personas.iter().find(|p| p.id == id) {
+        return p.nombre.clone();
+    }
+    let mut letras = id.chars();
+    match letras.next() {
+        Some(primera) => primera.to_uppercase().chain(letras).collect(),
+        None => "quien decide".to_string(),
+    }
+}
+
+/// Canal de la acción, en una o dos palabras.
+fn canal(tipo: TipoAccion) -> &'static str {
+    match tipo {
+        TipoAccion::BorradorCorreo => "Correo",
+        TipoAccion::BorradorWhatsApp => "WhatsApp",
+        TipoAccion::PedirAprobacion => "Bandeja",
+        TipoAccion::AgendarLlamada => "Llamada",
+    }
+}
+
+/// La fuente que se muestra en la fila. "Tu forma de escribir" (la voz de Sofía) va primera en los
+/// borradores pero no dice de qué trata el mensaje: se prefiere la primera fuente que sí lo dice.
+pub fn fuente_principal(citas: &[Cita]) -> Option<&Cita> {
+    citas
+        .iter()
+        .find(|c| !c.detalle.starts_with(VOZ_DE_SOFIA))
+        .or(citas.first())
+}
+
+/// El nombre del destinatario sin su correo: "Paula Ríos <compras@x.co>" queda "Paula Ríos".
+fn nombre_visible(para: &str) -> &str {
+    para.split('<').next().unwrap_or(para).trim()
+}
+
+/// Segunda línea de una fila: quién la preparó y para quién.
+pub fn subtitulo_accion(a: &Accion, dueno: &str) -> String {
+    let para = nombre_visible(&a.para);
+    match a.tipo {
+        TipoAccion::PedirAprobacion => format!("{} · Pide el sí de {dueno}", a.agente),
+        TipoAccion::AgendarLlamada => format!("{} · Llamada con {para}", a.agente),
+        tipo => format!("{} · {} para {para}", a.agente, canal(tipo)),
+    }
+}
+
+/// Qué pasó con la acción aprobada, para la fila.
+pub fn resultado_aprobado(a: &Accion, dueno: &str) -> (String, Tono) {
+    match a.tipo {
+        TipoAccion::BorradorCorreo => {
+            ("Borrador en tu Gmail. Tú lo envías".to_string(), Tono::Bien)
+        }
+        TipoAccion::BorradorWhatsApp => ("Listo en WhatsApp. Tú lo envías".to_string(), Tono::Bien),
+        TipoAccion::PedirAprobacion => (format!("Esperando el sí de {dueno}"), Tono::Atencion),
+        TipoAccion::AgendarLlamada => ("Llamada en tu Calendar".to_string(), Tono::Bien),
+    }
+}
+
+/// Aviso que se anuncia al aprobar.
+pub fn aviso_aprobacion(a: &Accion, dueno: &str) -> String {
+    match a.tipo {
+        TipoAccion::BorradorCorreo => {
+            "Listo. El borrador quedó en tu Gmail. Tú lo envías.".to_string()
+        }
+        TipoAccion::BorradorWhatsApp => {
+            "Listo. El mensaje quedó preparado en WhatsApp. Tú lo envías.".to_string()
+        }
+        TipoAccion::PedirAprobacion => format!("Listo. Lo mandé a la Bandeja de {dueno}."),
+        TipoAccion::AgendarLlamada => "Listo. Dejé la llamada en tu Calendar.".to_string(),
+    }
+}
+
+/// Frase de la tarjeta "Clientes que se enfrían", con el conteo real si lo hay.
+fn texto_frios(n: usize) -> String {
+    match n {
+        0 => "Mira a quién le escribimos y no contestó.".to_string(),
+        1 => "1 cliente lleva más de dos semanas sin responder.".to_string(),
+        _ => format!("{n} clientes llevan más de dos semanas sin responder."),
+    }
+}
+
+/// La acción para mostrar en el panel: "requiere_si_de" trae el id de la persona ("martin") y el
+/// panel lo pone en el botón ("Mandar a la Bandeja de martin"), así que se cambia por su nombre.
+/// Es una copia: la acción abierta y su id no cambian. Se puede quitar si W1 o A12 lo resuelven.
+pub fn con_nombre_del_dueno(accion: Accion, c: &Corpus) -> Accion {
+    let requiere_si_de = accion
+        .requiere_si_de
+        .as_deref()
+        .map(|id| nombre_dueno(c, id));
+    Accion {
+        requiere_si_de,
+        ..accion
+    }
+}
+
+/// Un evento de hoy en el Calendar, con su cita.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Evento {
+    pub titulo: String,
+    pub detalle: String,
+    pub cita: Cita,
+}
+
+/// Lo que hay hoy en el Calendar, leído del corpus.
+pub fn agenda_de_hoy(c: &Corpus, hoy: Fecha) -> Vec<Evento> {
+    c.registros
+        .iter()
+        .filter(|r| r.fuente == memoria::model::Fuente::Calendar && r.fecha == hoy)
+        .map(|r| Evento {
+            titulo: r.titulo.clone(),
+            detalle: r.cuerpo.clone(),
+            cita: Cita {
+                registro_id: r.id.clone(),
+                fuente: r.fuente,
+                ubicacion: r.ubicacion.clone(),
+                detalle: String::new(),
+            },
+        })
+        .collect()
+}
+
+/// Cliente al que lleva "Preparar visita": el de mayor valor en negociación; si no hay, el primero.
+pub fn id_para_visita(c: &Corpus) -> Option<String> {
+    c.clientes
+        .iter()
+        .filter(|x| x.etapa == Etapa::Negociacion)
+        .max_by_key(|x| x.valor)
+        .or(c.clientes.first())
+        .map(|x| x.id.clone())
+}
+
+/// Un número del mes: etiqueta, valor, nota con su estado.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Indicador {
+    pub etiqueta: &'static str,
+    pub valor: &'static str,
+    pub nota: String,
+    pub tono: Tono,
+}
+
+/// Los tres números del mes del Home de Mycelium (material de Mycelium, p. 3).
+pub fn indicadores(hoy: Fecha) -> Vec<Indicador> {
+    let faltan = hoy.dias_hasta(CIERRE_DE_MES).max(0);
+    let dias = if faltan == 1 {
+        "1 día".to_string()
+    } else {
+        format!("{faltan} días")
+    };
+    vec![
+        Indicador {
+            etiqueta: "Ventas de noviembre",
+            valor: "$412M",
+            nota: format!("Meta $450M, faltan {dias}"),
+            tono: Tono::Atencion,
+        },
+        Indicador {
+            etiqueta: "Cartera vencida",
+            valor: "$38M",
+            nota: "Meta por debajo de $15M, +$9M vs. octubre".to_string(),
+            tono: Tono::Riesgo,
+        },
+        Indicador {
+            etiqueta: "Pedidos a tiempo",
+            valor: "96 %",
+            nota: "Meta 95 %, +2 puntos vs. octubre".to_string(),
+            tono: Tono::Bien,
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Aprobación compartida (Inicio y Pregúntale)
+// ---------------------------------------------------------------------------
+
+/// Mensaje que se anuncia después de aprobar o descartar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aviso {
+    pub texto: String,
+}
+
+/// Manejador compartido: qué acción está abierta en el panel, el último aviso y el foco.
+/// Aprobar y descartar escriben en EstadoApp, así que las dos pantallas ven lo mismo.
+#[derive(Clone, Copy)]
+pub struct Aprobacion {
+    pub estado: EstadoApp,
+    pub abierta: RwSignal<Option<Accion>>,
+    pub aviso: RwSignal<Option<Aviso>>,
+    pub foco: NodeRef<html::Div>,
+}
+
+impl Aprobacion {
+    pub fn nueva() -> Self {
+        Self {
+            estado: EstadoApp::usar(),
+            abierta: RwSignal::new(None),
+            aviso: RwSignal::new(None),
+            foco: NodeRef::new(),
+        }
+    }
+
+    fn dueno(&self, a: &Accion) -> String {
+        let id = a.requiere_si_de.clone().unwrap_or_default();
+        self.estado.corpus.with_value(|c| nombre_dueno(c, &id))
+    }
+
+    pub fn abrir(&self, accion: Accion) {
+        self.abierta.set(Some(accion));
+    }
+
+    pub fn cerrar(&self) {
+        self.abierta.set(None);
+    }
+
+    /// Lleva el foco al aviso: la fila que abrió el panel pudo cambiar y el foco se perdería.
+    fn enfocar_aviso(&self) {
+        let foco = self.foco;
+        set_timeout(
+            move || {
+                if let Some(el) = foco.try_get_untracked().flatten() {
+                    let _ = el.focus();
+                }
+            },
+            ESPERA_FOCO,
+        );
+    }
+
+    pub fn aprobar(&self, id: String) {
+        let accion = self.abierta.get_untracked().filter(|a| a.id == id);
+        let texto = accion
+            .map(|a| aviso_aprobacion(&a, &self.dueno(&a)))
+            .unwrap_or_else(|| "Listo.".to_string());
+        self.estado
+            .acciones_aprobadas
+            .update(|v| *v = con_id(v, &id));
+        self.estado
+            .acciones_descartadas
+            .update(|v| *v = sin_id(v, &id));
+        self.aviso.set(Some(Aviso { texto }));
+        self.abierta.set(None);
+        self.enfocar_aviso();
+    }
+
+    pub fn descartar(&self, id: String) {
+        self.estado
+            .acciones_descartadas
+            .update(|v| *v = con_id(v, &id));
+        self.estado
+            .acciones_aprobadas
+            .update(|v| *v = sin_id(v, &id));
+        self.aviso.set(Some(Aviso {
+            texto: "Lo descarté. Puedes recuperarlo desde su fila.".to_string(),
+        }));
+        self.abierta.set(None);
+        self.enfocar_aviso();
+    }
+
+    pub fn recuperar(&self, id: String) {
+        self.estado
+            .acciones_descartadas
+            .update(|v| *v = sin_id(v, &id));
+        self.aviso.set(Some(Aviso {
+            texto: "Volvió a tu Bandeja.".to_string(),
+        }));
+    }
+}
+
+/// Panel de aprobación de la acción abierta (nada si no hay ninguna).
+#[component]
+pub fn PanelDeAccion(ap: Aprobacion) -> impl IntoView {
+    move || {
+        ap.abierta.get().map(|accion| {
+            let accion = ap
+                .estado
+                .corpus
+                .with_value(|c| con_nombre_del_dueno(accion, c));
+            view! {
+                <PanelAprobacion
+                    accion=accion
+                    al_aprobar=Callback::new(move |id: String| ap.aprobar(id))
+                    al_descartar=Callback::new(move |id: String| ap.descartar(id))
+                    al_cerrar=Callback::new(move |_| ap.cerrar())
+                />
+            }
+        })
+    }
+}
+
+/// Región que anuncia el resultado de aprobar o descartar. Recibe el foco al cerrar el panel.
+#[component]
+pub fn AvisoAccion(ap: Aprobacion) -> impl IntoView {
+    view! {
+        <div role="status" aria-live="polite" tabindex="-1" node_ref=ap.foco>
+            {move || {
+                ap.aviso
+                    .get()
+                    .map(|a| view! { <p class="tarjeta-plana texto">{a.texto}</p> })
+            }}
+        </div>
+    }
+}
+
+/// Una acción de la Bandeja: honguito, qué es, de dónde salió y el botón para verla.
+/// "destacada" marca la primera pendiente: es el botón principal de la pantalla.
+#[component]
+pub fn FilaAccion(
+    accion: Accion,
+    ap: Aprobacion,
+    #[prop(optional, into)] destacada: Signal<bool>,
+) -> impl IntoView {
+    let dueno = ap.dueno(&accion);
+    let subtitulo = subtitulo_accion(&accion, &dueno);
+    let primera = fuente_principal(&accion.fuentes).cloned();
+    let otras = accion.fuentes.len().saturating_sub(1);
+    let nombre_boton = format!("Ver: {}", accion.asunto);
+    let id = accion.id.clone();
+    let estado = ap.estado;
+    let situacion = {
+        let id = id.clone();
+        Memo::new(move |_| {
+            estado.acciones_aprobadas.with(|ap| {
+                estado
+                    .acciones_descartadas
+                    .with(|de| estado_fila(&id, ap, de))
+            })
+        })
+    };
+    let para_resultado = accion.clone();
+    let para_abrir = accion.clone();
+    let id_recuperar = id.clone();
+    let resultado = move || match situacion.get() {
+        EstadoFila::Pendiente => ().into_any(),
+        EstadoFila::Aprobada => {
+            let (texto, tono) = resultado_aprobado(&para_resultado, &dueno);
+            view! { <Estado texto=texto tono=tono /> }.into_any()
+        }
+        EstadoFila::Descartada => {
+            view! { <Estado texto="Descartada".to_string() tono=Tono::Neutro /> }.into_any()
+        }
+    };
+    let accion_fila = move || match situacion.get() {
+        EstadoFila::Pendiente => {
+            let a = para_abrir.clone();
+            let nombre = nombre_boton.clone();
+            view! {
+                <button
+                    type="button"
+                    class=move || {
+                        if destacada.get() { "boton boton-primario" } else { "boton boton-secundario" }
+                    }
+                    aria-label=nombre
+                    aria-haspopup="dialog"
+                    on:click=move |_| ap.abrir(a.clone())
+                >
+                    "Ver"
+                </button>
+            }
+            .into_any()
+        }
+        EstadoFila::Descartada => {
+            let id = id_recuperar.clone();
+            view! {
+                <button
+                    type="button"
+                    class="boton boton-fantasma"
+                    on:click=move |_| ap.recuperar(id.clone())
+                >
+                    "Recuperar"
+                </button>
+            }
+            .into_any()
+        }
+        EstadoFila::Aprobada => ().into_any(),
+    };
+    view! {
+        <div class="fila" style="flex-wrap: wrap; align-items: flex-start">
+            <Avatar nombre=accion.agente.clone() agente=true />
+            <div class="fila-cuerpo">
+                <span class="fila-titulo">{accion.asunto.clone()}</span>
+                <span class="fila-sub">{subtitulo}</span>
+                {resultado}
+            </div>
+            {accion_fila}
+            <div class="fuentes" style="flex-basis: 100%">
+                {primera.map(|c| view! { <ChipFuente cita=c /> })}
+                {(otras > 0)
+                    .then(|| {
+                        let texto = if otras == 1 {
+                            "y 1 fuente más".to_string()
+                        } else {
+                            format!("y {otras} fuentes más")
+                        };
+                        view! { <span class="texto-3">{texto}</span> }
+                    })}
+            </div>
+        </div>
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pantalla
+// ---------------------------------------------------------------------------
 
 #[component]
 pub fn Inicio() -> impl IntoView {
+    let ap = Aprobacion::nueva();
+    let estado = ap.estado;
+    let (acciones, agenda, visita, frios) = estado.corpus.with_value(|c| {
+        (
+            motor::bandeja(c, HOY),
+            agenda_de_hoy(c, HOY),
+            id_para_visita(c),
+            motor::clientes_enfriandose(c, HOY, DIAS_FRIO).len(),
+        )
+    });
+    let hay_acciones = !acciones.is_empty();
+    let pendientes = {
+        let acciones = acciones.clone();
+        Memo::new(move |_| {
+            estado.acciones_aprobadas.with(|ap| {
+                estado
+                    .acciones_descartadas
+                    .with(|de| ids_pendientes(&acciones, ap, de))
+            })
+        })
+    };
+    let filas = acciones
+        .into_iter()
+        .map(|a| {
+            let id = a.id.clone();
+            let destacada = Signal::derive(move || pendientes.get().first() == Some(&id));
+            view! { <FilaAccion accion=a ap=ap destacada=destacada /> }
+        })
+        .collect_view();
+    let resumen = move || {
+        let n = pendientes.get().len();
+        if !hay_acciones {
+            return view! {
+                <p class="texto-2">
+                    "Tu Bandeja está vacía. Cuando un honguito prepare algo, aparece aquí para tu sí."
+                </p>
+            }
+            .into_any();
+        }
+        if n == 0 {
+            return view! { <Estado texto="Listo, Sofía. No queda nada por aprobar.".to_string() tono=Tono::Bien /> }
+                .into_any();
+        }
+        view! { <p class="texto-2">{texto_pendientes(n)} " Nada sale sin tu sí."</p> }.into_any()
+    };
+
+    let sin_agenda = agenda.is_empty();
+    let eventos = agenda
+        .into_iter()
+        .map(|e| {
+            view! {
+                <div class="pila">
+                    <span class="fila-titulo">{e.titulo}</span>
+                    <p class="texto-2">{e.detalle}</p>
+                    <ChipFuente cita=e.cita />
+                </div>
+            }
+        })
+        .collect_view();
+    let kpis = indicadores(HOY)
+        .into_iter()
+        .map(|k| {
+            view! { <Cifra valor=k.valor.to_string() etiqueta=k.etiqueta.to_string() nota=k.nota tono=k.tono /> }
+        })
+        .collect_view();
+    let ruta_visita = visita
+        .map(|id| format!("/visita/{id}"))
+        .unwrap_or_else(|| "/enfriandose".to_string());
+    let texto_frios = texto_frios(frios);
+
     view! {
         <AppShell>
-            <Encabezado etiqueta="Inicio".to_string() titulo="Buenas tardes, Sofía".to_string() />
+            <Encabezado
+                etiqueta=HOY.texto_largo()
+                titulo="Buenas tardes, Sofía".to_string()
+                bajada="Soy Celia. Tus honguitos dejaron todo listo para que decidas tú.".to_string()
+            />
+            <div class="dos-columnas">
+                <Tarjeta titulo="Esto espera tu sí".to_string()>
+                    {resumen} <AvisoAccion ap=ap /> <div>{filas}</div>
+                </Tarjeta>
+                <Tarjeta titulo="Hoy".to_string()>
+                    {if sin_agenda {
+                        view! { <p class="texto-2">"Hoy no tienes nada en el Calendar."</p> }.into_any()
+                    } else {
+                        eventos.into_any()
+                    }}
+                </Tarjeta>
+            </div>
+            <section class="pila" aria-labelledby="casos-titulo">
+                <h2 class="titulo-m" id="casos-titulo">"Lo que vas a usar todos los días"</h2>
+                <div class="rejilla">
+                    <Tarjeta>
+                        <h3 class="titulo-s">"Clientes que se enfrían"</h3>
+                        <p class="texto-2">{texto_frios}</p>
+                        <a class="boton boton-secundario" href="/enfriandose">"Ver clientes"</a>
+                    </Tarjeta>
+                    <Tarjeta>
+                        <h3 class="titulo-s">"Preparar una visita"</h3>
+                        <p class="texto-2">
+                            "Truffle te deja listo quién decide, qué compran y qué proponer."
+                        </p>
+                        <a class="boton boton-secundario" href=ruta_visita>"Preparar visita"</a>
+                    </Tarjeta>
+                    <Tarjeta>
+                        <h3 class="titulo-s">"Decidir un descuento"</h3>
+                        <p class="texto-2">
+                            "Cuando un cliente pide rebaja, cruzo su cartera, tus precios y lo que decidió el comité."
+                        </p>
+                        <a class="boton boton-secundario" href="/descuento">"Revisar descuento"</a>
+                    </Tarjeta>
+                </div>
+                <p class="texto-3">
+                    "¿Otra duda? Escríbela arriba o entra a " <a href="/preguntale" style="text-decoration: underline">"Pregúntale"</a>"."
+                </p>
+            </section>
+            <section class="pila" aria-labelledby="kpis-titulo">
+                <h2 class="titulo-m" id="kpis-titulo">"Cómo va el mes"</h2>
+                <div class="rejilla">{kpis}</div>
+                <p class="texto-3">{FUENTE_KPIS}</p>
+            </section>
+            <PanelDeAccion ap=ap />
         </AppShell>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use memoria::corpus::andina;
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn accion(id: &str, tipo: TipoAccion, requiere: Option<&str>) -> Accion {
+        Accion {
+            id: id.to_string(),
+            tipo,
+            agente: "Truffle".to_string(),
+            para: "Paula Ríos".to_string(),
+            asunto: "Asunto".to_string(),
+            cuerpo: "Cuerpo".to_string(),
+            fuentes: Vec::new(),
+            requiere_si_de: requiere.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn con_id_no_repite_ni_muta_la_lista_original() {
+        let original = ids(&["a"]);
+        let nueva = con_id(&original, "b");
+        assert_eq!(nueva, ids(&["a", "b"]));
+        assert_eq!(con_id(&nueva, "b"), ids(&["a", "b"]));
+        assert_eq!(original, ids(&["a"]));
+    }
+
+    #[test]
+    fn sin_id_quita_solo_ese_id() {
+        assert_eq!(sin_id(&ids(&["a", "b"]), "a"), ids(&["b"]));
+        assert_eq!(sin_id(&ids(&["a"]), "z"), ids(&["a"]));
+    }
+
+    #[test]
+    fn estado_de_la_fila_segun_lo_resuelto() {
+        let ap = ids(&["a"]);
+        let de = ids(&["d"]);
+        assert_eq!(estado_fila("a", &ap, &de), EstadoFila::Aprobada);
+        assert_eq!(estado_fila("d", &ap, &de), EstadoFila::Descartada);
+        assert_eq!(estado_fila("x", &ap, &de), EstadoFila::Pendiente);
+    }
+
+    #[test]
+    fn pendientes_conserva_el_orden_de_la_bandeja() {
+        let acciones = vec![
+            accion("1", TipoAccion::BorradorCorreo, None),
+            accion("2", TipoAccion::BorradorWhatsApp, None),
+            accion("3", TipoAccion::PedirAprobacion, Some("martin")),
+        ];
+        let pend = ids_pendientes(&acciones, &ids(&["1"]), &ids(&["3"]));
+        assert_eq!(pend, ids(&["2"]));
+        assert_eq!(ids_pendientes(&acciones, &[], &[]), ids(&["1", "2", "3"]));
+    }
+
+    #[test]
+    fn texto_de_pendientes_singular_y_plural() {
+        assert_eq!(texto_pendientes(0), "No queda nada por aprobar.");
+        assert_eq!(texto_pendientes(1), "1 cosa espera tu sí.");
+        assert_eq!(texto_pendientes(4), "4 cosas esperan tu sí.");
+    }
+
+    #[test]
+    fn el_dueno_sale_del_corpus_y_si_no_se_capitaliza() {
+        let c = andina();
+        assert_eq!(nombre_dueno(&c, "martin"), "Martín");
+        assert_eq!(nombre_dueno(&c, "nadie"), "Nadie");
+        assert_eq!(nombre_dueno(&c, ""), "quien decide");
+    }
+
+    #[test]
+    fn subtitulo_y_resultado_segun_el_tipo() {
+        let correo = accion("1", TipoAccion::BorradorCorreo, None);
+        assert_eq!(
+            subtitulo_accion(&correo, "Martín"),
+            "Truffle · Correo para Paula Ríos"
+        );
+        let wa = accion("2", TipoAccion::BorradorWhatsApp, None);
+        assert_eq!(
+            subtitulo_accion(&wa, "Martín"),
+            "Truffle · WhatsApp para Paula Ríos"
+        );
+        let pedido = accion("3", TipoAccion::PedirAprobacion, Some("martin"));
+        assert_eq!(
+            subtitulo_accion(&pedido, "Martín"),
+            "Truffle · Pide el sí de Martín"
+        );
+        assert_eq!(
+            resultado_aprobado(&pedido, "Martín"),
+            ("Esperando el sí de Martín".to_string(), Tono::Atencion)
+        );
+        assert_eq!(resultado_aprobado(&correo, "Martín").1, Tono::Bien);
+    }
+
+    #[test]
+    fn el_panel_muestra_el_nombre_de_quien_decide_sin_tocar_el_id() {
+        let c = andina();
+        let pedido = accion("p", TipoAccion::PedirAprobacion, Some("martin"));
+        let para_panel = con_nombre_del_dueno(pedido.clone(), &c);
+        assert_eq!(para_panel.requiere_si_de.as_deref(), Some("Martín"));
+        assert_eq!(para_panel.id, pedido.id);
+        assert_eq!(pedido.requiere_si_de.as_deref(), Some("martin"));
+        let correo = accion("c", TipoAccion::BorradorCorreo, None);
+        assert_eq!(con_nombre_del_dueno(correo, &c).requiere_si_de, None);
+    }
+
+    #[test]
+    fn el_aviso_nombra_a_quien_decide() {
+        let pedido = accion("3", TipoAccion::PedirAprobacion, Some("martin"));
+        assert_eq!(
+            aviso_aprobacion(&pedido, "Martín"),
+            "Listo. Lo mandé a la Bandeja de Martín."
+        );
+        let correo = accion("1", TipoAccion::BorradorCorreo, None);
+        assert!(aviso_aprobacion(&correo, "Martín").contains("Tú lo envías"));
+    }
+
+    #[test]
+    fn la_agenda_de_hoy_es_el_comite_con_su_fuente() {
+        let c = andina();
+        let agenda = agenda_de_hoy(&c, HOY);
+        assert_eq!(agenda.len(), 1);
+        assert_eq!(agenda[0].titulo, "Comité semanal");
+        assert!(agenda[0].detalle.contains("4:00 p. m."));
+        assert_eq!(
+            agenda[0].cita.ubicacion,
+            "Calendar > Comité semanal, 23 de noviembre"
+        );
+        assert!(agenda_de_hoy(&c, Fecha::new(2026, 11, 24)).is_empty());
+    }
+
+    #[test]
+    fn la_visita_apunta_al_cliente_en_negociacion() {
+        let c = andina();
+        assert_eq!(id_para_visita(&c).as_deref(), Some("casa-verde"));
+        let vacio = Corpus {
+            clientes: Vec::new(),
+            ..c
+        };
+        assert_eq!(id_para_visita(&vacio), None);
+    }
+
+    #[test]
+    fn los_indicadores_cuentan_los_dias_que_faltan() {
+        let k = indicadores(HOY);
+        assert_eq!(k.len(), 3);
+        assert_eq!(
+            (k[0].valor, k[1].valor, k[2].valor),
+            ("$412M", "$38M", "96 %")
+        );
+        assert_eq!(k[0].nota, "Meta $450M, faltan 7 días");
+        assert!(
+            indicadores(Fecha::new(2026, 11, 29))[0]
+                .nota
+                .ends_with("faltan 1 día")
+        );
+        assert!(
+            indicadores(Fecha::new(2026, 12, 5))[0]
+                .nota
+                .ends_with("faltan 0 días")
+        );
+    }
+
+    #[test]
+    fn la_fuente_de_la_fila_salta_la_voz_de_sofia() {
+        let cita = |ubicacion: &str, detalle: &str| Cita {
+            registro_id: "r".to_string(),
+            fuente: memoria::model::Fuente::Gmail,
+            ubicacion: ubicacion.to_string(),
+            detalle: detalle.to_string(),
+        };
+        let voz = cita("Correo tuyo", "Tu forma de escribir");
+        let tema = cita("Llamada con Paula", "minuto 14");
+        assert_eq!(
+            fuente_principal(&[voz.clone(), tema.clone()]).map(|c| c.ubicacion.as_str()),
+            Some("Llamada con Paula")
+        );
+        assert_eq!(fuente_principal(std::slice::from_ref(&voz)), Some(&voz));
+        assert_eq!(fuente_principal(&[]), None);
+    }
+
+    #[test]
+    fn el_destinatario_se_muestra_sin_correo() {
+        assert_eq!(
+            nombre_visible("Paula Ríos <compras@hotelcasaverde.co>"),
+            "Paula Ríos"
+        );
+        assert_eq!(nombre_visible("Hernán Quiroga"), "Hernán Quiroga");
+    }
+
+    #[test]
+    fn la_bandeja_real_trae_borradores_con_fuente_y_un_pedido_a_martin() {
+        let c = andina();
+        let b = motor::bandeja(&c, HOY);
+        assert!(b.len() >= 4);
+        assert!(b.iter().all(|a| !a.fuentes.is_empty()));
+        assert!(b.iter().all(|a| {
+            fuente_principal(&a.fuentes).is_some_and(|c| !c.detalle.starts_with(VOZ_DE_SOFIA))
+        }));
+        assert!(
+            b.iter()
+                .any(|a| a.requiere_si_de.as_deref() == Some("martin"))
+        );
+        for a in &b {
+            assert!(!subtitulo_accion(a, "Martín").contains('<'), "{}", a.id);
+        }
+        assert_eq!(motor::clientes_enfriandose(&c, HOY, DIAS_FRIO).len(), 2);
+    }
+
+    #[test]
+    fn ningun_texto_de_la_pantalla_lleva_raya_larga() {
+        let c = andina();
+        let mut todo = String::new();
+        for k in indicadores(HOY) {
+            todo.push_str(&format!("{k:?}"));
+        }
+        for a in motor::bandeja(&c, HOY) {
+            todo.push_str(&subtitulo_accion(&a, "Martín"));
+            todo.push_str(&aviso_aprobacion(&a, "Martín"));
+            todo.push_str(&resultado_aprobado(&a, "Martín").0);
+        }
+        todo.push_str(&texto_frios(2));
+        assert!(!todo.contains('\u{2014}'));
     }
 }

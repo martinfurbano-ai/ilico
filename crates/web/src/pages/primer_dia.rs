@@ -242,7 +242,7 @@ pub fn PrimerDia() -> impl IntoView {
                 <p class="texto-3">{move || linea_fuentes(&conectadas.get())}</p>
             </div>
 
-            <section class="pila" aria-labelledby="titulo-hallazgos">
+            <section class="pila escalonado" aria-labelledby="titulo-hallazgos">
                 <h2 class="titulo-l" id="titulo-hallazgos">"Para mirar hoy"</h2>
                 {move || {
                     if !listo.get() {

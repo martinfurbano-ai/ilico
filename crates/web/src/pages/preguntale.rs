@@ -1,13 +1,501 @@
-//! Pantalla Pregúntale. STUB: lo implementa W6.
+//! /preguntale?q=...: preguntar al cerebro en lenguaje natural. Cada respuesta trae sus citas
+//! ("De dónde salió"); si el cerebro no sabe, lo dice con el texto de CONCEPTO y ofrece
+//! preguntarle a Morel. Nunca inventa.
 
-use crate::components::{AppShell, Encabezado};
+use std::time::Duration;
+
 use leptos::prelude::*;
+use leptos_router::hooks::{use_navigate, use_query_map};
+use memoria::fecha::HOY;
+use memoria::model::{Accion, Respuesta, Tono};
+use memoria::motor;
+
+use super::inicio::{Aprobacion, AvisoAccion, FilaAccion, PanelDeAccion};
+use crate::components::{
+    AppShell, Avatar, Boton, DeDondeSalio, Encabezado, Estado, Pensando, Tarjeta, Variante,
+};
+
+const RUTA: &str = "/preguntale";
+/// Texto exacto de CONCEPTO v2 cuando el cerebro no encuentra la respuesta.
+const NO_SABE: &str = "No encuentro eso en el cerebro de Andina Alimentos, así que no te voy a inventar una respuesta. Busqué en 12.480 correos, 1.204 archivos y 186 reuniones.";
+/// A quién se deriva si el motor no dice otro nombre.
+const DERIVAR_POR_DEFECTO: &str = "Morel";
+/// El motor responde al instante; esta pausa deja ver que alguien busca, sin hacer esperar.
+const PAUSA_PENSANDO: Duration = Duration::from_millis(900);
+/// Respaldo si el motor no entrega sugerencias (las siete de CONCEPTO v2).
+const SUGERENCIAS_RESPALDO: [&str; 7] = [
+    "¿Cuánto nos debe Café Altura?",
+    "¿Qué decidimos sobre el precio del café?",
+    "¿Cómo va Hotel Casa Verde?",
+    "¿Cuál es el precio del dólar mañana?",
+    "¿Qué clientes no han respondido?",
+    "¿Dónde está la lista de precios?",
+    "¿Quién lleva las entregas?",
+];
+
+// ---------------------------------------------------------------------------
+// Lógica pura (con pruebas nativas)
+// ---------------------------------------------------------------------------
+
+/// La pregunta de la URL: sin espacios sobrantes y sin nada si viene vacía.
+fn pregunta_de(q: Option<String>) -> Option<String> {
+    q.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// Ruta de Pregúntale con la pregunta ya codificada (el codificador se inyecta para probarla).
+fn ruta_pregunta(texto: &str, codificar: fn(&str) -> String) -> String {
+    let limpia = texto.trim();
+    if limpia.is_empty() {
+        return RUTA.to_string();
+    }
+    format!("{RUTA}?q={}", codificar(limpia))
+}
+
+fn codificar_uri(texto: &str) -> String {
+    String::from(js_sys::encode_uri_component(texto))
+}
+
+/// Las sugerencias del motor; si no hay, las de respaldo.
+fn sugerencias(del_motor: Vec<String>) -> Vec<String> {
+    if !del_motor.is_empty() {
+        return del_motor;
+    }
+    SUGERENCIAS_RESPALDO.iter().map(|s| s.to_string()).collect()
+}
+
+/// Letras y números en minúscula: sirve para comparar preguntas sin fijarse en signos.
+fn clave(texto: &str) -> String {
+    texto
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Las sugerencias sin la pregunta que ya se hizo.
+fn otras_sugerencias(todas: &[String], actual: &str) -> Vec<String> {
+    let actual = clave(actual);
+    todas
+        .iter()
+        .filter(|s| clave(s) != actual)
+        .cloned()
+        .collect()
+}
+
+/// A quién se deriva lo que el cerebro no sabe.
+fn honguito_de_derivacion(r: &Respuesta) -> String {
+    r.derivar_a
+        .clone()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| DERIVAR_POR_DEFECTO.to_string())
+}
+
+/// Título de la lista de borradores que acompaña a una respuesta.
+fn titulo_acciones(acciones: &[Accion]) -> String {
+    let primero = acciones.first().map(|a| a.agente.as_str());
+    match primero {
+        Some(agente) if acciones.iter().all(|a| a.agente == agente) => {
+            format!("Lo que {agente} dejó listo")
+        }
+        _ => "Lo que dejaron listo tus honguitos".to_string(),
+    }
+}
+
+/// En qué punto está la pantalla.
+#[derive(Clone, Debug, PartialEq)]
+enum Fase {
+    /// Sin pregunta: caja y sugerencias.
+    Reposo,
+    /// Buscando la respuesta a esta pregunta.
+    Pensando(String),
+    /// Ya hay respuesta.
+    Lista(Box<Respuesta>),
+}
+
+// ---------------------------------------------------------------------------
+// Piezas de la pantalla
+// ---------------------------------------------------------------------------
+
+/// Preguntas que se pueden tocar. Cada una lleva a /preguntale?q=...
+#[component]
+fn Sugerencias(
+    titulo: &'static str,
+    lista: Vec<String>,
+    al_elegir: Callback<String>,
+) -> impl IntoView {
+    if lista.is_empty() {
+        return ().into_any();
+    }
+    let botones = lista
+        .into_iter()
+        .map(|pregunta| {
+            let al_tocar = pregunta.clone();
+            view! {
+                <button
+                    type="button"
+                    class="opcion"
+                    style="min-height: 44px"
+                    on:click=move |_| al_elegir.run(al_tocar.clone())
+                >
+                    {pregunta}
+                </button>
+            }
+        })
+        .collect_view();
+    view! {
+        <div class="pila">
+            <span class="etiqueta">{titulo}</span>
+            <div class="opciones">{botones}</div>
+        </div>
+    }
+    .into_any()
+}
+
+/// Respuesta del cerebro: cuerpo, puntos, borradores listos y de dónde salió.
+#[component]
+fn RespuestaCerebro(r: Respuesta, ap: Aprobacion) -> impl IntoView {
+    let titulo = Some(r.titulo.clone()).filter(|t| !t.trim().is_empty());
+    let items = (!r.items.is_empty()).then(|| {
+        let filas = r
+            .items
+            .iter()
+            .map(|i| view! { <li class="tarjeta-plana texto">{i.clone()}</li> })
+            .collect_view();
+        view! { <ul class="pila" style="list-style: none; padding: 0; margin: 0">{filas}</ul> }
+    });
+    let acciones = (!r.acciones.is_empty()).then(|| {
+        let encabezado = titulo_acciones(&r.acciones);
+        let filas = r
+            .acciones
+            .iter()
+            .cloned()
+            .map(|a| view! { <FilaAccion accion=a ap=ap /> })
+            .collect_view();
+        view! {
+            <div class="pila">
+                <h3 class="titulo-s">{encabezado}</h3>
+                <AvisoAccion ap=ap />
+                <div>{filas}</div>
+            </div>
+        }
+    });
+    view! {
+        <Tarjeta titulo=titulo.unwrap_or_else(|| "Respuesta".to_string())>
+            <div class="fila-h">
+                <Avatar nombre="Celia".to_string() agente=true />
+                <span class="texto-3">"Celia, con lo que hay en el cerebro"</span>
+            </div>
+            <p class="texto" style="white-space: pre-line">{r.cuerpo.clone()}</p>
+            {items}
+            {acciones}
+            <DeDondeSalio citas=r.fuentes.clone() />
+        </Tarjeta>
+    }
+}
+
+/// Cuando el cerebro no sabe: el texto de CONCEPTO y el botón para preguntarle a otro honguito.
+#[component]
+fn SinRespuesta(honguito: String, derivada: RwSignal<bool>) -> impl IntoView {
+    let etiqueta = {
+        let honguito = honguito.clone();
+        Signal::derive(move || {
+            if derivada.get() {
+                format!("{honguito} tiene tu pregunta")
+            } else {
+                format!("Preguntarle a {honguito}")
+            }
+        })
+    };
+    let aviso = move || {
+        derivada.get().then(|| {
+            view! {
+                <p class="tarjeta-plana texto-2">
+                    {format!(
+                        "{honguito} tiene tu pregunta. Es el honguito de investigación: busca fuera de Andina y cita cada fuente."
+                    )}
+                </p>
+            }
+        })
+    };
+    view! {
+        <Tarjeta>
+            <Estado texto="Esto no está en el cerebro".to_string() tono=Tono::Atencion />
+            <p class="texto">{NO_SABE}</p>
+            <div class="fila-h">
+                <Boton
+                    texto=etiqueta
+                    variante=Variante::Primario
+                    deshabilitado=derivada
+                    al_hacer_clic=Callback::new(move |_| derivada.set(true))
+                />
+            </div>
+            <div role="status" aria-live="polite">{aviso}</div>
+        </Tarjeta>
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pantalla
+// ---------------------------------------------------------------------------
 
 #[component]
 pub fn Preguntale() -> impl IntoView {
+    let ap = Aprobacion::nueva();
+    let estado = ap.estado;
+    let query = use_query_map();
+    let navegar = use_navigate();
+    let consulta = Memo::new(move |_| pregunta_de(query.read().get("q")));
+    let reintento = RwSignal::new(0u32);
+    let texto = RwSignal::new(String::new());
+    let fase = RwSignal::new(Fase::Reposo);
+    let derivada = RwSignal::new(false);
+    let todas = sugerencias(motor::preguntas_sugeridas());
+    let ejemplo = todas.first().cloned().unwrap_or_default();
+
+    // Cada pregunta nueva en la URL (o repetida) arranca una búsqueda con su pausa.
+    // La pausa se cancela si cambia la pregunta o se sale de la pantalla.
+    Effect::new(move |_| {
+        reintento.track();
+        derivada.set(false);
+        ap.aviso.set(None);
+        let Some(pregunta) = consulta.get() else {
+            texto.set(String::new());
+            fase.set(Fase::Reposo);
+            return;
+        };
+        texto.set(pregunta.clone());
+        fase.set(Fase::Pensando(pregunta.clone()));
+        let listo = set_timeout_with_handle(
+            move || {
+                let r = estado
+                    .corpus
+                    .with_value(|c| motor::preguntar(c, &pregunta, HOY));
+                fase.set(Fase::Lista(Box::new(r)));
+            },
+            PAUSA_PENSANDO,
+        );
+        if let Ok(pausa) = listo {
+            on_cleanup(move || pausa.clear());
+        }
+    });
+
+    let preguntar = Callback::new(move |t: String| {
+        let Some(pregunta) = pregunta_de(Some(t.clone())) else {
+            return;
+        };
+        if consulta.get_untracked().as_deref() == Some(pregunta.as_str()) {
+            reintento.update(|n| *n += 1);
+            return;
+        }
+        navegar(&ruta_pregunta(&t, codificar_uri), Default::default());
+    });
+    let al_enviar = move |e: leptos::ev::SubmitEvent| {
+        e.prevent_default();
+        preguntar.run(texto.get_untracked());
+    };
+    let vacio = Signal::derive(move || texto.with(|t| t.trim().is_empty()));
+    let ocupado = move || matches!(fase.get(), Fase::Pensando(_)).then_some("true");
+
+    let contenido = {
+        let todas = todas.clone();
+        move || match fase.get() {
+            Fase::Reposo => {
+                let lista = todas.clone();
+                view! {
+                <Tarjeta titulo="¿Qué quieres saber?".to_string()>
+                    <p class="texto-2">
+                        "Pregunta con tus palabras. Busco en Gmail, Drive, WhatsApp, Slack, Calendar y tus reuniones, y te digo de dónde salió cada dato. Si no lo sé, no lo invento."
+                    </p>
+                    <Sugerencias titulo="Prueba con" lista=lista al_elegir=preguntar />
+                </Tarjeta>
+            }
+            .into_any()
+            }
+            Fase::Pensando(pregunta) => view! {
+                <div class="chat">
+                    <p class="burbuja burbuja-yo">{pregunta}</p>
+                    <Pensando texto="Buscando en el cerebro de Andina".to_string() />
+                </div>
+            }
+            .into_any(),
+            Fase::Lista(r) => {
+                let otras = otras_sugerencias(&todas, &r.pregunta);
+                let honguito = honguito_de_derivacion(&r);
+                let sabe = r.sabe;
+                let pregunta = r.pregunta.clone();
+                view! {
+                    <div class="chat">
+                        <p class="burbuja burbuja-yo">{pregunta}</p>
+                    </div>
+                    {if sabe {
+                        view! { <RespuestaCerebro r=*r ap=ap /> }.into_any()
+                    } else {
+                        view! { <SinRespuesta honguito=honguito derivada=derivada /> }.into_any()
+                    }}
+                    <Sugerencias titulo="Otras preguntas" lista=otras al_elegir=preguntar />
+                }
+                .into_any()
+            }
+        }
+    };
+
     view! {
         <AppShell>
-            <Encabezado etiqueta="Pregúntale".to_string() titulo="Pregúntale".to_string() bajada="Pregunta libre".to_string() />
+            <Encabezado
+                etiqueta="Pregúntale".to_string()
+                titulo="Pregúntale a tu cerebro".to_string()
+                bajada="Escribe como le hablarías a un compañero. Respondo solo con lo que hay en el cerebro de Andina y te muestro de dónde salió."
+                    .to_string()
+            />
+            <form class="entrada" on:submit=al_enviar>
+                <input
+                    type="text"
+                    name="pregunta"
+                    autocomplete="off"
+                    enterkeyhint="send"
+                    aria-label="Tu pregunta"
+                    placeholder=format!("Por ejemplo: {ejemplo}")
+                    prop:value=move || texto.get()
+                    on:input=move |e| texto.set(event_target_value(&e))
+                />
+                <button type="submit" class="boton boton-primario" disabled=move || vacio.get()>
+                    "Preguntar"
+                </button>
+            </form>
+            <div class="pila" aria-live="polite" aria-busy=ocupado>
+                {contenido}
+            </div>
+            <PanelDeAccion ap=ap />
         </AppShell>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use memoria::corpus::andina;
+    use memoria::model::TipoAccion;
+
+    fn codificar_falso(t: &str) -> String {
+        t.replace(' ', "%20")
+    }
+
+    fn accion(agente: &str) -> Accion {
+        Accion {
+            id: "a".to_string(),
+            tipo: TipoAccion::BorradorCorreo,
+            agente: agente.to_string(),
+            para: "Paula".to_string(),
+            asunto: "Asunto".to_string(),
+            cuerpo: "Cuerpo".to_string(),
+            fuentes: Vec::new(),
+            requiere_si_de: None,
+        }
+    }
+
+    #[test]
+    fn sin_q_o_con_q_en_blanco_no_hay_pregunta() {
+        assert_eq!(pregunta_de(None), None);
+        assert_eq!(pregunta_de(Some(String::new())), None);
+        assert_eq!(pregunta_de(Some("   ".to_string())), None);
+        assert_eq!(
+            pregunta_de(Some("  ¿Hola?  ".to_string())),
+            Some("¿Hola?".to_string())
+        );
+    }
+
+    #[test]
+    fn la_ruta_lleva_la_pregunta_codificada() {
+        assert_eq!(ruta_pregunta("", codificar_falso), "/preguntale");
+        assert_eq!(ruta_pregunta("   ", codificar_falso), "/preguntale");
+        assert_eq!(
+            ruta_pregunta(" cuánto debe Altura ", codificar_falso),
+            "/preguntale?q=cuánto%20debe%20Altura"
+        );
+    }
+
+    #[test]
+    fn sin_sugerencias_del_motor_usa_las_siete_de_respaldo() {
+        let respaldo = sugerencias(Vec::new());
+        assert_eq!(respaldo.len(), 7);
+        assert!(respaldo.iter().any(|s| s.contains("precio del dólar")));
+        let propias = vec!["¿Una sola?".to_string()];
+        assert_eq!(sugerencias(propias.clone()), propias);
+    }
+
+    #[test]
+    fn las_sugerencias_del_motor_y_el_respaldo_coinciden() {
+        assert_eq!(sugerencias(Vec::new()), motor::preguntas_sugeridas());
+    }
+
+    #[test]
+    fn otras_sugerencias_quita_la_pregunta_actual_sin_importar_mayusculas_ni_signos() {
+        let todas = sugerencias(Vec::new());
+        let otras = otras_sugerencias(&todas, "  ¿cuánto nos debe café altura? ");
+        assert_eq!(otras.len(), 6);
+        assert!(
+            !otras
+                .iter()
+                .any(|s| s.contains("Café Altura?") && s.contains("debe"))
+        );
+        assert_eq!(otras_sugerencias(&todas, "otra cosa").len(), 7);
+    }
+
+    #[test]
+    fn el_texto_de_no_se_es_el_de_concepto_y_el_del_motor() {
+        assert_eq!(
+            NO_SABE,
+            "No encuentro eso en el cerebro de Andina Alimentos, así que no te voy a inventar una respuesta. Busqué en 12.480 correos, 1.204 archivos y 186 reuniones."
+        );
+        let c = andina();
+        let r = motor::preguntar(&c, "¿Cuál es el precio del dólar mañana?", HOY);
+        assert!(!r.sabe);
+        assert_eq!(r.cuerpo, NO_SABE);
+        assert_eq!(honguito_de_derivacion(&r), "Morel");
+    }
+
+    #[test]
+    fn la_derivacion_usa_el_nombre_del_motor_y_por_defecto_morel() {
+        let mut r = motor::preguntar(&andina(), "¿Cuál es el precio del dólar mañana?", HOY);
+        r.derivar_a = Some("Spore".to_string());
+        assert_eq!(honguito_de_derivacion(&r), "Spore");
+        r.derivar_a = None;
+        assert_eq!(honguito_de_derivacion(&r), "Morel");
+    }
+
+    #[test]
+    fn el_titulo_de_las_acciones_nombra_al_honguito_si_es_uno_solo() {
+        assert_eq!(
+            titulo_acciones(&[accion("Truffle"), accion("Truffle")]),
+            "Lo que Truffle dejó listo"
+        );
+        assert_eq!(
+            titulo_acciones(&[accion("Truffle"), accion("Reishi")]),
+            "Lo que dejaron listo tus honguitos"
+        );
+    }
+
+    #[test]
+    fn cada_sugerida_se_responde_con_fuente_o_con_el_texto_de_no_se() {
+        let c = andina();
+        for p in sugerencias(motor::preguntas_sugeridas()) {
+            let r = motor::preguntar(&c, &p, HOY);
+            if r.sabe {
+                assert!(!r.fuentes.is_empty(), "{p} sin fuentes");
+                assert!(!r.cuerpo.is_empty(), "{p}");
+            } else {
+                assert_eq!(r.cuerpo, NO_SABE, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn ningun_texto_lleva_raya_larga() {
+        let mut todo = String::from(NO_SABE);
+        for s in sugerencias(Vec::new()) {
+            todo.push_str(&s);
+        }
+        todo.push_str(&titulo_acciones(&[accion("Truffle")]));
+        assert!(!todo.contains('\u{2014}'));
     }
 }
