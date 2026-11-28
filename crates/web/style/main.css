@@ -595,6 +595,7 @@ button.chip-fuente .texto-3 { color: var(--tinta-2); }
 /* Botón fantasma suelto alineado con la columna de texto */
 .fila-h > .boton-fantasma:only-child { margin-inline-start: -12px; }
 /* Enlace para saltar al contenido: visible solo con el foco */
-.saltar { position: fixed; left: 16px; top: 12px; z-index: 50; padding: 10px 16px; border-radius: 12px; background: var(--acento); color: var(--acento-tinta); font-weight: 600; transform: translateY(-160%); transition: transform 160ms var(--ease); }
+.saltar { position: fixed; left: 16px; top: 12px; z-index: 50; display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px; border-radius: 12px; background: var(--acento); color: var(--acento-tinta); font-weight: 600; transform: translateY(-160%); transition: transform 160ms var(--ease); }
 .saltar:focus, .saltar:focus-visible { transform: none; }
 #contenido:focus, #contenido:focus-visible { outline: none; }
+.opcion { min-height: 46px; }
