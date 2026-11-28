@@ -216,29 +216,6 @@ pub(super) fn texto_respuesta(seleccion: &[String], libre: &str, bajar: bool) ->
     unir_frase(&items, bajar)
 }
 
-/// Devuelve una lista nueva con la respuesta de `pregunta` reemplazada (o quitada si el texto
-/// queda vacío). Nunca acumula duplicados y deja la lista en orden de pregunta.
-pub(super) fn con_respuesta(
-    actuales: &[RespuestaEntrevista],
-    pregunta: u8,
-    texto: &str,
-) -> Vec<RespuestaEntrevista> {
-    let texto = texto.trim();
-    let mut nuevas: Vec<RespuestaEntrevista> = actuales
-        .iter()
-        .filter(|r| r.pregunta != pregunta)
-        .cloned()
-        .collect();
-    if !texto.is_empty() {
-        nuevas.push(RespuestaEntrevista {
-            pregunta,
-            texto: texto.to_string(),
-        });
-    }
-    nuevas.sort_by_key(|r| r.pregunta);
-    nuevas
-}
-
 /// Lista nueva con `item` agregado si no estaba, o quitado si estaba.
 pub(super) fn alternar<T: Clone + PartialEq>(lista: &[T], item: T) -> Vec<T> {
     if lista.contains(&item) {
@@ -282,6 +259,87 @@ pub(super) fn unir_fuentes(actuales: &[Fuente], nuevas: &[Fuente]) -> Vec<Fuente
 /// Porcentaje de avance: `paso` es la pregunta que se muestra (0 a 4); 5 es terminado.
 pub(super) fn porcentaje(paso: usize) -> u32 {
     (paso.min(TOTAL_PREGUNTAS) * 100 / TOTAL_PREGUNTAS) as u32
+}
+
+/// Dónde arranca la entrevista según lo que ya hay guardado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Arranque {
+    /// Índice (0 a 4) de la pregunta que se muestra.
+    Pregunta(usize),
+    /// Las cinco ya tienen respuesta: se muestra el cierre.
+    Terminado,
+}
+
+/// True si la pregunta de ese índice (0 a 4) ya tiene respuesta, aunque se haya saltado.
+fn esta_respondida(respuestas: &[RespuestaEntrevista], indice: usize) -> bool {
+    respuestas
+        .iter()
+        .any(|r| usize::from(r.pregunta) == indice + 1)
+}
+
+/// La primera pregunta sin responder desde el índice `desde`, o terminado si no queda ninguna.
+pub(super) fn siguiente_sin_responder(
+    respuestas: &[RespuestaEntrevista],
+    desde: usize,
+) -> Arranque {
+    (desde..TOTAL_PREGUNTAS)
+        .find(|i| !esta_respondida(respuestas, *i))
+        .map_or(Arranque::Terminado, Arranque::Pregunta)
+}
+
+/// Dónde retoma la entrevista quien vuelve (recarga o Atrás): la primera sin responder.
+pub(super) fn arranque(respuestas: &[RespuestaEntrevista]) -> Arranque {
+    siguiente_sin_responder(respuestas, 0)
+}
+
+/// El paso de la vista para un arranque: el índice de la pregunta, o 5 si ya terminó.
+pub(super) fn paso_de(arranque: Arranque) -> usize {
+    match arranque {
+        Arranque::Pregunta(i) => i,
+        Arranque::Terminado => TOTAL_PREGUNTAS,
+    }
+}
+
+/// Solo se borra lo guardado cuando no hay ninguna respuesta (o desde "Cambiar mis respuestas").
+pub(super) fn debe_empezar_limpio(respuestas: &[RespuestaEntrevista]) -> bool {
+    respuestas.is_empty()
+}
+
+/// Lista nueva con la respuesta de `pregunta` reemplazada (nunca duplica y queda en orden de
+/// pregunta). Una pregunta saltada queda anotada con texto vacío: así se sabe que ya pasó por ahí.
+pub(super) fn registrar_respuesta(
+    actuales: &[RespuestaEntrevista],
+    pregunta: u8,
+    texto: &str,
+) -> Vec<RespuestaEntrevista> {
+    let mut nuevas: Vec<RespuestaEntrevista> = actuales
+        .iter()
+        .filter(|r| r.pregunta != pregunta)
+        .cloned()
+        .chain(std::iter::once(RespuestaEntrevista {
+            pregunta,
+            texto: texto.trim().to_string(),
+        }))
+        .collect();
+    nuevas.sort_by_key(|r| r.pregunta);
+    nuevas
+}
+
+/// "Lo que ya sé de ti" reconstruido de lo guardado, en orden de pregunta.
+pub(super) fn historial_guardado(
+    respuestas: &[RespuestaEntrevista],
+    gente: &[String],
+    fuentes: &[Fuente],
+) -> Vec<(&'static str, String)> {
+    (0..TOTAL_PREGUNTAS)
+        .filter_map(|i| {
+            let r = respuestas
+                .iter()
+                .find(|r| usize::from(r.pregunta) == i + 1)?;
+            let p = pregunta(i, gente);
+            Some((p.etiqueta, resumen_respuesta(p.entrada, &r.texto, fuentes)))
+        })
+        .collect()
 }
 
 /// Opciones rápidas de la pregunta 2: las personas de Andina que no son Sofía, con su puesto.
@@ -618,25 +676,18 @@ mod tests {
     }
 
     #[test]
-    fn con_respuesta_reemplaza_sin_duplicar_y_ordena() {
+    fn registrar_respuesta_reemplaza_sin_duplicar_y_ordena() {
         let antes = vec![resp(1, "Precios"), resp(3, "Una hoja")];
-        let despues = con_respuesta(&antes, 2, "Martín y Diego");
+        let despues = registrar_respuesta(&antes, 2, "Martín y Diego");
         assert_eq!(
             despues.iter().map(|r| r.pregunta).collect::<Vec<_>>(),
             vec![1, 2, 3]
         );
-        let otra_vez = con_respuesta(&despues, 2, "Solo Laura");
+        let otra_vez = registrar_respuesta(&despues, 2, "Solo Laura");
         assert_eq!(otra_vez.len(), 3);
         assert_eq!(otra_vez[1].texto, "Solo Laura");
         assert_eq!(antes.len(), 2, "la lista original no cambia");
         assert_eq!(despues[1].texto, "Martín y Diego", "la anterior tampoco");
-    }
-
-    #[test]
-    fn con_respuesta_vacia_quita_la_respuesta() {
-        let antes = vec![resp(1, "Precios"), resp(2, "Diego")];
-        let despues = con_respuesta(&antes, 1, "  ");
-        assert_eq!(despues, vec![resp(2, "Diego")]);
     }
 
     #[test]
@@ -754,7 +805,7 @@ mod tests {
             (5, texto_respuesta(&[s("Notas de mis visitas")], "", true)),
         ];
         for (n, t) in &textos {
-            guardadas = con_respuesta(&guardadas, *n, t);
+            guardadas = registrar_respuesta(&guardadas, *n, t);
         }
         let pares: Vec<(u8, String)> = guardadas
             .iter()
@@ -1237,18 +1288,26 @@ fn columna_mapa(
 #[component]
 pub fn Entrevista() -> impl IntoView {
     let estado = EstadoApp::usar();
-    // Cada visita a /entrevista arranca una entrevista limpia.
-    estado.respuestas.set(Vec::new());
-    estado.fuentes_conectadas.set(Vec::new());
+    // Solo se borra cuando no hay nada guardado. Si ya hay respuestas (recarga o Atrás) se
+    // retoma en la primera pregunta sin responder, o en el cierre si están las cinco.
+    if estado.respuestas.with_untracked(|r| debe_empezar_limpio(r)) {
+        estado.respuestas.set(Vec::new());
+        estado.fuentes_conectadas.set(Vec::new());
+    }
 
     let gente = estado.corpus.with_value(opciones_gente);
-    let paso = RwSignal::new(0usize);
+    let inicio = estado.respuestas.with_untracked(|r| paso_de(arranque(r)));
+    let paso = RwSignal::new(inicio);
     let seleccion = RwSignal::new(Vec::<String>::new());
     let libre = RwSignal::new(String::new());
     let pensando = RwSignal::new(None::<String>);
     let ultima_yo = RwSignal::new(None::<String>);
     let reaccion_ahora = RwSignal::new(None::<Reaccion>);
-    let historial = RwSignal::new(Vec::<(&'static str, String)>::new());
+    let historial = RwSignal::new(estado.respuestas.with_untracked(|r| {
+        estado
+            .fuentes_conectadas
+            .with_untracked(|f| historial_guardado(r, &gente, f))
+    }));
     let foco = RwSignal::new(0u32);
     let titulo_ref = NodeRef::<html::H2>::new();
     let tarjeta_ref = NodeRef::<html::Div>::new();
@@ -1298,7 +1357,7 @@ pub fn Entrevista() -> impl IntoView {
         };
         estado
             .respuestas
-            .update(|r| *r = con_respuesta(r, p.numero, &texto));
+            .update(|r| *r = registrar_respuesta(r, p.numero, &texto));
         estado
             .fuentes_conectadas
             .update(|f| *f = unir_fuentes(f, &fuentes_al_responder(p.numero)));
@@ -1319,11 +1378,17 @@ pub fn Entrevista() -> impl IntoView {
         seleccion.set(Vec::new());
         libre.set(String::new());
         pensando.set(Some(p.pensando.to_string()));
+        // Salta lo ya respondido (si se retomó con un hueco no se repregunta lo de después).
+        let siguiente = paso_de(
+            estado
+                .respuestas
+                .with_untracked(|r| siguiente_sin_responder(r, indice + 1)),
+        );
         let handle = set_timeout_with_handle(
             move || {
                 pensando.try_set(None);
                 reaccion_ahora.try_set(Some(reac));
-                paso.try_set(indice + 1);
+                paso.try_set(siguiente);
                 foco.try_update(|n| *n += 1);
             },
             Duration::from_millis(RETRASO_CELIA_MS),
@@ -1332,7 +1397,10 @@ pub fn Entrevista() -> impl IntoView {
         espera.set_value(handle);
     });
 
+    // "Cambiar mis respuestas": ahí sí se borra lo guardado y se empieza de cero.
     let reiniciar = Callback::new(move |()| {
+        estado.respuestas.set(Vec::new());
+        estado.fuentes_conectadas.set(Vec::new());
         paso.set(0);
         historial.set(Vec::new());
         ultima_yo.set(None);
@@ -1444,5 +1512,91 @@ mod pruebas_a15 {
         assert!(seguir.contains("Elige al menos una opción") && seguir.ends_with("continuar."));
         assert!(cierre.contains("Elige al menos una opción") && cierre.ends_with("terminar."));
         assert!(!seguir.contains('\u{2014}') && !cierre.contains('\u{2014}'));
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a19 {
+    use super::*;
+
+    fn r(n: u8, t: &str) -> RespuestaEntrevista {
+        RespuestaEntrevista {
+            pregunta: n,
+            texto: t.to_string(),
+        }
+    }
+
+    #[test]
+    fn sin_respuestas_guardadas_arranca_limpio_en_la_primera() {
+        assert!(debe_empezar_limpio(&[]));
+        assert_eq!(arranque(&[]), Arranque::Pregunta(0));
+        assert_eq!(paso_de(arranque(&[])), 0);
+    }
+
+    #[test]
+    fn con_respuestas_guardadas_no_se_borra_nada_y_sigue_en_la_primera_sin_responder() {
+        let guardadas = [r(1, "Perseguir respuestas"), r(2, "Martín")];
+        assert!(!debe_empezar_limpio(&guardadas));
+        assert_eq!(arranque(&guardadas), Arranque::Pregunta(2));
+        assert_eq!(paso_de(arranque(&guardadas)), 2);
+    }
+
+    #[test]
+    fn una_pregunta_saltada_cuenta_como_respondida() {
+        let guardadas = [r(1, "x"), r(2, ""), r(3, "")];
+        assert_eq!(arranque(&guardadas), Arranque::Pregunta(3));
+    }
+
+    #[test]
+    fn con_un_hueco_retoma_en_el_hueco_y_despues_salta_lo_ya_respondido() {
+        let guardadas = [r(1, "a"), r(3, "c"), r(4, "d")];
+        assert_eq!(arranque(&guardadas), Arranque::Pregunta(1));
+        assert_eq!(
+            siguiente_sin_responder(&guardadas, 2),
+            Arranque::Pregunta(4),
+            "tras responder la 2 no se vuelve a preguntar la 3 ni la 4"
+        );
+    }
+
+    #[test]
+    fn con_las_cinco_el_estado_es_terminado() {
+        let cinco: Vec<RespuestaEntrevista> = (1..=5).map(|n| r(n, "")).collect();
+        assert_eq!(arranque(&cinco), Arranque::Terminado);
+        assert_eq!(paso_de(Arranque::Terminado), TOTAL_PREGUNTAS);
+        assert!(!debe_empezar_limpio(&cinco));
+        let sin_la_ultima: Vec<RespuestaEntrevista> = (1..=4).map(|n| r(n, "a")).collect();
+        assert_eq!(arranque(&sin_la_ultima), Arranque::Pregunta(4));
+    }
+
+    #[test]
+    fn el_numero_fuera_de_rango_no_cuenta() {
+        let guardadas = [r(0, "x"), r(9, "y")];
+        assert_eq!(arranque(&guardadas), Arranque::Pregunta(0));
+    }
+
+    #[test]
+    fn registrar_guarda_tambien_la_saltada_sin_duplicar_ni_mutar() {
+        let antes = vec![r(2, "Ana")];
+        let con_saltada = registrar_respuesta(&antes, 1, "  ");
+        assert_eq!(antes, vec![r(2, "Ana")], "la entrada no cambia");
+        assert_eq!(con_saltada, vec![r(1, ""), r(2, "Ana")]);
+        let reemplazada = registrar_respuesta(&con_saltada, 1, " Vender ");
+        assert_eq!(reemplazada, vec![r(1, "Vender"), r(2, "Ana")]);
+    }
+
+    #[test]
+    fn el_historial_guardado_sigue_el_orden_y_dice_lo_saltado() {
+        let g = opciones_gente(&corpus_de_prueba_a19());
+        let guardadas = [r(1, "Perseguir respuestas"), r(2, "")];
+        let h = historial_guardado(&guardadas, &g, &[]);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].0, pregunta(0, &g).etiqueta);
+        assert_eq!(h[0].1, "Perseguir respuestas");
+        assert_eq!(h[1].1, "La saltaste");
+        assert!(historial_guardado(&[], &g, &[]).is_empty());
+    }
+
+    fn corpus_de_prueba_a19() -> Corpus {
+        memoria::corpus::andina()
     }
 }

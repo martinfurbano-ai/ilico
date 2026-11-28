@@ -24,6 +24,10 @@ const RUTA_SIGUIENTE: &str = "/primer-dia";
 const RUTA_DESCUENTO: &str = "/descuento";
 /// Valor de `?desde=` con el que /descuento manda a Sofía a aprobar la cartera.
 const DESDE_DESCUENTO: &str = "descuento";
+/// Texto del botón para quien llegó desde /descuento.
+const TEXTO_VOLVER_A_DESCUENTO: &str = "Volver a Descuento";
+/// Texto del botón cuando la cartera queda aprobada y no se llegó desde /descuento.
+const TEXTO_VER_DESCUENTO: &str = "Ver el descuento de Café Altura";
 /// Lo que Ventas lee de la cartera de Finanzas, para emparejar con `nivel_para`.
 const DATO_CARTERA: &str = "cartera";
 /// Texto que recibe el foco por código: no dibuja aro.
@@ -255,11 +259,23 @@ fn nivel_mostrado(r: &ReglaCompartir) -> Nivel {
     r.nivel
 }
 
-/// "Volver a Descuento" se ofrece solo a quien llegó desde ahí y ya dejó la cartera abierta
-/// (aprobada y con algún nivel distinto de Nunca).
+/// La cartera de Finanzas ya está abierta para Ventas (aprobada y con algún nivel distinto de Nunca).
+fn cartera_abierta(reglas: &[ReglaCompartir]) -> bool {
+    nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA) != Nivel::Nunca
+}
+
+/// "Volver a Descuento" se ofrece solo a quien llegó desde ahí y ya dejó la cartera abierta.
 fn volver_a_descuento(desde: Option<&str>, reglas: &[ReglaCompartir]) -> bool {
-    desde == Some(DESDE_DESCUENTO)
-        && nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA) != Nivel::Nunca
+    desde == Some(DESDE_DESCUENTO) && cartera_abierta(reglas)
+}
+
+/// El único botón que lleva a /descuento. Quien vino de ahí ve "Volver a Descuento"; el resto, en
+/// cuanto la cartera queda abierta, ve "Ver el descuento de Café Altura". Nunca los dos.
+fn boton_descuento(desde: Option<&str>, reglas: &[ReglaCompartir]) -> Option<&'static str> {
+    if volver_a_descuento(desde, reglas) {
+        return Some(TEXTO_VOLVER_A_DESCUENTO);
+    }
+    cartera_abierta(reglas).then_some(TEXTO_VER_DESCUENTO)
 }
 
 fn clave_auditoria(l: &Auditoria) -> String {
@@ -340,13 +356,12 @@ pub fn Permisos() -> impl IntoView {
     let al_siguiente = Callback::new(move |_| navegar(RUTA_SIGUIENTE, Default::default()));
     let al_descuento =
         Callback::new(move |_| navegar_descuento(RUTA_DESCUENTO, Default::default()));
-    // Quien vino de /descuento a aprobar la cartera puede volver cuando ya quedó abierta.
+    // Con la cartera abierta hay un solo botón a /descuento: "Volver a Descuento" si se llegó de
+    // ahí, "Ver el descuento de Café Altura" si no.
     let consulta = use_query_map();
-    let puede_volver = Memo::new(move |_| {
+    let texto_descuento = Memo::new(move |_| {
         let desde = consulta.read().get("desde");
-        estado
-            .reglas
-            .with(|r| volver_a_descuento(desde.as_deref(), r))
+        estado.reglas.with(|r| boton_descuento(desde.as_deref(), r))
     });
     let pedir_confirmacion = Callback::new(move |_| {
         confirmando.set(true);
@@ -357,6 +372,10 @@ pub fn Permisos() -> impl IntoView {
         aviso.set("Sigues donde estabas: tus decisiones se quedan.".to_string());
         enfocar_luego(aviso_ref);
     });
+    // Reinicia SOLO las reglas de permisos. Ese cambio se guarda solo: `activar_persistencia`
+    // sigue la sesion completa y vuelve a escribir localStorage al cambiar `estado.reglas`.
+    // El reinicio total (entrevista, fuentes, acciones) vive en la bienvenida, con
+    // `EstadoApp::reiniciar_sesion`; no se llama desde aqui a proposito.
     let reiniciar = Callback::new(move |_| {
         generacion.update(|g| *g = siguiente_generacion(*g));
         estado.reglas.set(reglas_propuestas());
@@ -424,6 +443,21 @@ pub fn Permisos() -> impl IntoView {
                         {move || aviso.get()}
                     </p>
                     {move || {
+                        texto_descuento
+                            .get()
+                            .map(|texto| {
+                                view! {
+                                    <div>
+                                        <Boton
+                                            texto=texto.to_string()
+                                            variante=Variante::Primario
+                                            al_hacer_clic=al_descuento
+                                        />
+                                    </div>
+                                }
+                            })
+                    }}
+                    {move || {
                         if !mostrar_reinicio(hechas.get()) {
                             return None;
                         }
@@ -461,21 +495,6 @@ pub fn Permisos() -> impl IntoView {
                             .into_any()
                         };
                         Some(vista)
-                    }}
-                    {move || {
-                        puede_volver
-                            .get()
-                            .then(|| {
-                                view! {
-                                    <div>
-                                        <Boton
-                                            texto="Volver a Descuento".to_string()
-                                            variante=Variante::Primario
-                                            al_hacer_clic=al_descuento
-                                        />
-                                    </div>
-                                }
-                            })
                     }}
                     <div>
                         <Boton
@@ -990,6 +1009,43 @@ mod pruebas {
             &aprobada(Nivel::Completo)
         ));
         assert!(!volver_a_descuento(Some(""), &aprobada(Nivel::Completo)));
+    }
+
+    #[test]
+    fn el_boton_de_descuento_sale_al_aprobar_la_cartera_y_es_uno_solo() {
+        let sin_aprobar = reglas_propuestas();
+        let aprobada = aprobar(&sin_aprobar, "fin-ventas-cartera");
+        assert_eq!(boton_descuento(None, &sin_aprobar), None, "sin aprobar");
+        assert_eq!(
+            boton_descuento(Some("descuento"), &sin_aprobar),
+            None,
+            "con ?desde pero sin aprobar"
+        );
+        assert_eq!(
+            boton_descuento(None, &aprobada),
+            Some("Ver el descuento de Café Altura"),
+            "aprobada, sin ?desde"
+        );
+        assert_eq!(
+            boton_descuento(Some("otra"), &aprobada),
+            Some("Ver el descuento de Café Altura")
+        );
+        assert_eq!(
+            boton_descuento(Some("descuento"), &aprobada),
+            Some("Volver a Descuento"),
+            "con ?desde=descuento solo el de siempre, sin duplicar"
+        );
+        let cerrada = rechazar(&sin_aprobar, "fin-ventas-cartera");
+        assert_eq!(boton_descuento(None, &cerrada), None, "cerrada");
+        let en_nunca = con_nivel(&aprobada, "fin-ventas-cartera", Nivel::Nunca);
+        assert_eq!(boton_descuento(None, &en_nunca), None, "aprobada en Nunca");
+    }
+
+    #[test]
+    fn los_textos_del_boton_de_descuento_no_llevan_raya_larga() {
+        for t in [TEXTO_VER_DESCUENTO, TEXTO_VOLVER_A_DESCUENTO] {
+            assert!(!t.contains('\u{2014}'), "{t}");
+        }
     }
 
     #[test]

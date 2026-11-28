@@ -1,7 +1,7 @@
 # INDEX: memoria del proyecto (léela primero, siempre)
 
 Proyecto: entrada al Hackathon 30X, reto Mycelium "Comienza con tu segundo cerebro" (no code; nosotros entregamos un prototipo navegable hecho en Rust).
-Nombre del proyecto (solo README, repo, Worker y pitch): Ilico, pendiente de confirmar por Martín. En la interfaz la marca es Mycelium: el prototipo es el onboarding de Mycelium. Entrega: domingo 29 nov 2026, 12:00 hora Panamá, en HackRadar: prototipo publicado + pitch de 3 min.
+Nombre del proyecto (solo README, repo, Worker y pitch): Ilico. En la interfaz la marca es Mycelium: el prototipo es el onboarding de Mycelium. Entrega: domingo 29 nov 2026, 12:00 hora Panamá, en HackRadar: prototipo publicado + pitch de 3 min.
 Brief oficial: ../fuentes/brief-hackradar.md. Notas del kickoff: ../NOTAS-kickoff.md. Material de Mycelium: ../fuentes/ (PDFs, repo ai-brain-starter, web).
 
 ## Reglas para todos los agentes

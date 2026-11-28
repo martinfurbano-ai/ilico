@@ -909,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn no_hay_rayas_largas_en_el_texto() {
+    fn no_hay_rayas_largas() {
         let texto = format!("{:?}", andina());
         assert!(!texto.contains('\u{2014}'));
     }

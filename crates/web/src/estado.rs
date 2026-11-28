@@ -4,8 +4,8 @@
 //! Cualquier pagina lo lee con `EstadoApp::usar()`. Todos los campos son signals, asi que el
 //! struct es `Copy` y se puede mover dentro de closures sin clonar.
 //!
-//! Persistencia (A15): las respuestas de la entrevista, las fuentes conectadas y las reglas de
-//! permisos se guardan en localStorage (clave `ilico.sesion.v1`) y se restauran al abrir. La forma
+//! Persistencia (A15, A18): las respuestas de la entrevista, las fuentes conectadas, las reglas de
+//! permisos y las acciones aprobadas o descartadas se guardan en localStorage (clave `ilico.sesion.v1`) y se restauran al abrir. La forma
 //! guardada es propia (no depende de los tipos de memoria) y de las reglas solo se guarda lo que
 //! cambia (id, nivel y estado), asi un texto viejo nunca pisa el que propone memoria. Si el JSON
 //! esta roto o es de otra version, se ignora y la sesion arranca limpia.
@@ -32,12 +32,17 @@ pub struct RespuestaEntrevista {
     pub texto: String,
 }
 
-/// Lo que se guarda entre visitas: respuestas, fuentes y reglas de permisos.
+/// Lo que se guarda entre visitas: respuestas, fuentes, reglas de permisos y las acciones que
+/// Sofia aprobo o descarto.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sesion {
     pub respuestas: Vec<RespuestaEntrevista>,
     pub fuentes: Vec<Fuente>,
     pub reglas: Vec<ReglaCompartir>,
+    /// Ids de acciones aprobadas (`Accion.id`).
+    pub acciones_aprobadas: Vec<String>,
+    /// Ids de acciones descartadas.
+    pub acciones_descartadas: Vec<String>,
 }
 
 impl Sesion {
@@ -47,7 +52,21 @@ impl Sesion {
             respuestas: Vec::new(),
             fuentes: Vec::new(),
             reglas: reglas_propuestas(),
+            acciones_aprobadas: Vec::new(),
+            acciones_descartadas: Vec::new(),
         }
+    }
+
+    /// True si la sesion es distinta de la de quien llega por primera vez: hay algo que seguir.
+    pub fn tiene_avance(&self) -> bool {
+        *self != Self::inicial()
+    }
+
+    /// True si ya hay una respuesta (aunque sea saltada) para cada una de las cinco preguntas.
+    pub fn entrevista_completa(&self) -> bool {
+        PREGUNTAS
+            .clone()
+            .all(|p| self.respuestas.iter().any(|r| r.pregunta == p))
     }
 }
 
@@ -140,6 +159,8 @@ pub fn serializar(sesion: &Sesion) -> String {
         "respuestas": respuestas,
         "fuentes": fuentes,
         "reglas": reglas,
+        "acciones_aprobadas": sesion.acciones_aprobadas,
+        "acciones_descartadas": sesion.acciones_descartadas,
     })
     .to_string()
 }
@@ -168,6 +189,22 @@ fn respuestas_unicas(leidas: Vec<RespuestaEntrevista>) -> Vec<RespuestaEntrevist
         .collect();
     unicas.sort_by_key(|r| r.pregunta);
     unicas
+}
+
+/// Lista de ids guardada bajo `clave`. Si la clave no esta (sesion guardada antes de que existiera)
+/// da la lista vacia; si esta con otra forma, `None`. Los repetidos se unen en el primero.
+fn leer_ids(v: &Value, clave: &str) -> Option<Vec<String>> {
+    let Some(valor) = v.get(clave) else {
+        return Some(Vec::new());
+    };
+    let mut ids: Vec<String> = Vec::new();
+    for id in valor.as_array()? {
+        let id = id.as_str()?;
+        if !ids.iter().any(|i| i == id) {
+            ids.push(id.to_string());
+        }
+    }
+    Some(ids)
 }
 
 /// Reglas base con el nivel y el estado guardados encima. Ids desconocidos y valores
@@ -232,13 +269,15 @@ pub fn deserializar(texto: &str, base: &[ReglaCompartir]) -> Option<Sesion> {
         respuestas: respuestas_unicas(leidas),
         fuentes,
         reglas,
+        acciones_aprobadas: leer_ids(&v, "acciones_aprobadas")?,
+        acciones_descartadas: leer_ids(&v, "acciones_descartadas")?,
     })
 }
 
 /// Lo que hay que escribir en localStorage. `None` cuando la sesion es la inicial: en ese caso
 /// no se guarda nada y se borra lo que hubiera.
 pub fn texto_a_guardar(sesion: &Sesion) -> Option<String> {
-    (*sesion != Sesion::inicial()).then(|| serializar(sesion))
+    sesion.tiene_avance().then(|| serializar(sesion))
 }
 
 // ---------------------------------------------------------------------------
@@ -261,8 +300,18 @@ fn leer_guardado() -> Option<String> {
 }
 
 fn escribir_guardado(texto: &str) {
-    if let Some(a) = almacen() {
-        let _ = a.set_item(CLAVE_SESION, texto);
+    let Some(a) = almacen() else {
+        return;
+    };
+    if let Err(error) = a.set_item(CLAVE_SESION, texto) {
+        // Cuota llena o almacenamiento bloqueado: la app sigue, pero esta visita no se recordara.
+        web_sys::console::warn_1(
+            &format!(
+                "Ilico: no se pudo guardar la sesion en localStorage ({CLAVE_SESION}); \
+                 tu avance no se recordara en la proxima visita: {error:?}"
+            )
+            .into(),
+        );
     }
 }
 
@@ -305,8 +354,8 @@ impl EstadoApp {
             reglas: RwSignal::new(sesion.reglas),
             respuestas: RwSignal::new(sesion.respuestas),
             fuentes_conectadas: RwSignal::new(sesion.fuentes),
-            acciones_aprobadas: RwSignal::new(Vec::new()),
-            acciones_descartadas: RwSignal::new(Vec::new()),
+            acciones_aprobadas: RwSignal::new(sesion.acciones_aprobadas),
+            acciones_descartadas: RwSignal::new(sesion.acciones_descartadas),
         }
     }
 
@@ -321,6 +370,19 @@ impl EstadoApp {
             respuestas: self.respuestas.get(),
             fuentes: self.fuentes_conectadas.get(),
             reglas: self.reglas.get(),
+            acciones_aprobadas: self.acciones_aprobadas.get(),
+            acciones_descartadas: self.acciones_descartadas.get(),
+        }
+    }
+
+    /// Lo mismo que `sesion` pero sin suscribirse: para leerla una vez al montar una pagina.
+    pub fn sesion_sin_seguir(&self) -> Sesion {
+        Sesion {
+            respuestas: self.respuestas.get_untracked(),
+            fuentes: self.fuentes_conectadas.get_untracked(),
+            reglas: self.reglas.get_untracked(),
+            acciones_aprobadas: self.acciones_aprobadas.get_untracked(),
+            acciones_descartadas: self.acciones_descartadas.get_untracked(),
         }
     }
 
@@ -334,15 +396,16 @@ impl EstadoApp {
 
     /// Vuelve todo al principio y borra lo guardado: respuestas y fuentes de la entrevista,
     /// reglas de permisos (las seis quedan propuestas) y acciones aprobadas o descartadas.
-    /// `/permisos` (Volver a empezar) puede llamarla; las reglas por si solas ya se guardan
-    /// y se restauran sin llamarla.
+    /// Es el reinicio TOTAL y lo llama la bienvenida ("Empezar de nuevo" y "Empezar"). El
+    /// "Volver a empezar" de `/permisos` NO la llama: solo reinicia las reglas, y ese cambio ya
+    /// se guarda solo porque `activar_persistencia` sigue la sesion completa.
     pub fn reiniciar_sesion(&self) {
         let inicial = Sesion::inicial();
         self.reglas.set(inicial.reglas);
         self.respuestas.set(inicial.respuestas);
         self.fuentes_conectadas.set(inicial.fuentes);
-        self.acciones_aprobadas.set(Vec::new());
-        self.acciones_descartadas.set(Vec::new());
+        self.acciones_aprobadas.set(inicial.acciones_aprobadas);
+        self.acciones_descartadas.set(inicial.acciones_descartadas);
         borrar_guardado();
     }
 }
@@ -375,6 +438,8 @@ mod tests {
             ],
             fuentes: vec![Fuente::Gmail, Fuente::Drive, Fuente::Zoom],
             reglas,
+            acciones_aprobadas: vec!["acc-1".to_string(), "acc-3".to_string()],
+            acciones_descartadas: vec!["acc-2".to_string()],
         }
     }
 
@@ -420,6 +485,7 @@ mod tests {
             r#"{"v":1,"respuestas":[],"fuentes":[3],"reglas":[]}"#,
             r#"{"v":1,"respuestas":[],"fuentes":[],"reglas":[{"id":"x"}]}"#,
             r#"{"v":1,"respuestas":[],"fuentes":[],"reglas":"todas"}"#,
+            r#"{"v":1,"respuestas":[],"fuentes":[],"reglas":[],"acciones_aprobadas":7}"#,
         ];
         for malo in malos {
             assert_eq!(deserializar(malo, &base), None, "debia ignorar: {malo}");
@@ -502,6 +568,88 @@ mod tests {
     }
 
     #[test]
+    fn las_acciones_aprobadas_y_descartadas_van_y_vuelven() {
+        let sesion = Sesion {
+            acciones_aprobadas: vec!["a".to_string(), "b \"x\"".to_string()],
+            acciones_descartadas: vec!["c".to_string()],
+            ..Sesion::inicial()
+        };
+        let texto = texto_a_guardar(&sesion).expect("hay acciones: se guarda");
+        let leida = deserializar(&texto, &reglas_propuestas()).expect("valido");
+        assert_eq!(leida, sesion);
+    }
+
+    #[test]
+    fn un_json_viejo_sin_acciones_se_lee_con_listas_vacias() {
+        let base = reglas_propuestas();
+        let viejo = format!(
+            r#"{{"v":1,"respuestas":[{{"pregunta":1,"texto":"Ana"}}],"fuentes":["Gmail"],
+              "reglas":[{{"id":"{}","nivel":"Nunca","estado":"Aprobada"}}]}}"#,
+            base[0].id
+        );
+        let s = deserializar(&viejo, &base).expect("el formato viejo sigue valido");
+        assert!(s.acciones_aprobadas.is_empty());
+        assert!(s.acciones_descartadas.is_empty());
+        assert_eq!(s.respuestas.len(), 1);
+        assert_eq!(s.fuentes, vec![Fuente::Gmail]);
+        assert_eq!(s.reglas[0].nivel, Nivel::Nunca);
+    }
+
+    #[test]
+    fn acciones_mal_formadas_se_ignoran_y_las_repetidas_se_unen() {
+        let base = reglas_propuestas();
+        for malo in [
+            r#""acciones_aprobadas":"a""#,
+            r#""acciones_aprobadas":[1]"#,
+            r#""acciones_descartadas":{}"#,
+            r#""acciones_descartadas":[null]"#,
+        ] {
+            let texto = format!(r#"{{"v":1,"respuestas":[],"fuentes":[],"reglas":[],{malo}}}"#);
+            assert_eq!(deserializar(&texto, &base), None, "debia ignorar: {malo}");
+        }
+        let repetidas = r#"{"v":1,"respuestas":[],"fuentes":[],"reglas":[],
+            "acciones_aprobadas":["a","b","a"],"acciones_descartadas":["c","c"]}"#;
+        let s = deserializar(repetidas, &base).expect("valido");
+        assert_eq!(s.acciones_aprobadas, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(s.acciones_descartadas, vec!["c".to_string()]);
+    }
+
+    #[test]
+    fn tiene_avance_solo_si_algo_cambio() {
+        assert!(!Sesion::inicial().tiene_avance());
+        assert!(con_cambios().tiene_avance());
+        let solo_accion = Sesion {
+            acciones_descartadas: vec!["x".to_string()],
+            ..Sesion::inicial()
+        };
+        assert!(solo_accion.tiene_avance());
+        let solo_regla = Sesion {
+            reglas: con_cambios().reglas,
+            ..Sesion::inicial()
+        };
+        assert!(solo_regla.tiene_avance());
+    }
+
+    #[test]
+    fn la_entrevista_esta_completa_con_las_cinco_preguntas() {
+        let respuesta = |n: u8| RespuestaEntrevista {
+            pregunta: n,
+            texto: String::new(),
+        };
+        let cinco = Sesion {
+            respuestas: (1..=5).map(respuesta).collect(),
+            ..Sesion::inicial()
+        };
+        assert!(cinco.entrevista_completa());
+        let tres = Sesion {
+            respuestas: (1..=3).map(respuesta).collect(),
+            ..Sesion::inicial()
+        };
+        assert!(!tres.entrevista_completa());
+        assert!(!Sesion::inicial().entrevista_completa());
+    }
+
+    #[test]
     fn serializar_no_cambia_la_entrada() {
         let sesion = con_cambios();
         let copia = sesion.clone();
@@ -516,6 +664,7 @@ mod tests {
             let estado = EstadoApp::desde_sesion(con_cambios());
             estado.acciones_aprobadas.set(vec!["a".to_string()]);
             estado.acciones_descartadas.set(vec!["b".to_string()]);
+            estado.acciones_aprobadas.set(vec!["a".to_string()]);
             assert_ne!(estado.sesion(), Sesion::inicial());
             estado.reiniciar_sesion();
             assert_eq!(estado.sesion(), Sesion::inicial());

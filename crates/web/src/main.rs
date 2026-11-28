@@ -35,6 +35,9 @@ const TITULO_NO_ENCONTRADA: &str = "Página no encontrada";
 const ID_CARGANDO: &str = "cargando";
 /// Espera entre intentos de mover el foco al titulo (la pagina nueva se pinta justo despues del cambio).
 const ESPERA_FOCO_MS: u64 = 80;
+/// Selector del titulo de la pagina: el h1 dentro de `main`, no el primer h1 del documento
+/// (una barra o un aviso fuera del contenido podria tener otro).
+const SELECTOR_TITULO: &str = "main h1";
 /// Intentos de buscar el titulo antes de rendirse (cubre paginas que se muestran tras una pausa corta).
 const INTENTOS_FOCO: u8 = 8;
 
@@ -87,12 +90,12 @@ fn enfocar_sin_saltar(el: &web_sys::HtmlElement) {
     }
 }
 
-/// Mueve el foco al h1 de la pagina (con tabindex -1, sin aro) para que un lector de pantalla
+/// Mueve el foco al h1 del contenido de la pagina (con tabindex -1, sin aro) para que un lector de pantalla
 /// anuncie la pagina nueva y el teclado siga desde arriba. Si el h1 aun no esta, reintenta.
 fn enfocar_titulo(intentos: u8) {
     let titulo = web_sys::window()
         .and_then(|w| w.document())
-        .and_then(|d| d.query_selector("h1").ok().flatten());
+        .and_then(|d| d.query_selector(SELECTOR_TITULO).ok().flatten());
     let Some(titulo) = titulo else {
         if intentos > 1 {
             set_timeout(
@@ -216,6 +219,11 @@ mod tests {
         for (ruta, titulo) in casos {
             assert_eq!(titulo_de_ruta(ruta), titulo, "ruta {ruta}");
         }
+    }
+
+    #[test]
+    fn el_foco_busca_el_h1_del_contenido_y_no_cualquier_h1() {
+        assert_eq!(SELECTOR_TITULO, "main h1");
     }
 
     #[test]

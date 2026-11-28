@@ -1,12 +1,24 @@
-//! Pantalla Bienvenida (W2): primer contacto con Celia. Una promesa y un solo botón: Empezar.
+//! Pantalla Bienvenida (W2, A18): primer contacto con Celia. Una promesa y un botón: Empezar.
+//! Si el navegador ya trae una sesión con avance (localStorage), en lugar de Empezar se ofrecen
+//! dos caminos: "Seguir donde quedaste" y "Empezar de nuevo". Esta pantalla es el único sitio del
+//! reinicio total de la sesión (`EstadoApp::reiniciar_sesion`).
 
 use leptos::prelude::*;
 use leptos_meta::Title;
 use leptos_router::components::A;
+use leptos_router::hooks::use_navigate;
 use memoria::fecha::{Fecha, HOY};
 
 use super::entrevista::{FUENTES_DE_LAURA, cita_de_fuente};
-use crate::components::{AppShell, Avatar, ChipFuente, Encabezado, Fila, TamanoAvatar, Tarjeta};
+use crate::components::{
+    AppShell, Avatar, Boton, ChipFuente, Encabezado, Fila, TamanoAvatar, Tarjeta, Variante,
+};
+use crate::estado::{EstadoApp, Sesion};
+
+/// A dónde lleva "Empezar" y "Empezar de nuevo".
+const RUTA_ENTREVISTA: &str = "/entrevista";
+/// A dónde lleva "Seguir donde quedaste" cuando la entrevista ya terminó o nunca se tocó.
+const RUTA_INICIO: &str = "/inicio";
 
 /// Lo que va a pasar, en orden, con el tiempo que toma (suman los 4 minutos que promete Celia).
 const PASOS: [(&str, &str, &str); 3] = [
@@ -26,6 +38,15 @@ const PASOS: [(&str, &str, &str); 3] = [
         "1 min",
     ),
 ];
+
+/// Ruta de "Seguir donde quedaste". Con la entrevista a medias vuelve a /entrevista (que arranca
+/// limpia, no guarda el paso); en cualquier otro caso con avance va a /inicio.
+fn ruta_para_seguir(sesion: &Sesion) -> &'static str {
+    if !sesion.respuestas.is_empty() && !sesion.entrevista_completa() {
+        return RUTA_ENTREVISTA;
+    }
+    RUTA_INICIO
+}
 
 /// "lunes 23 de noviembre" con la primera letra en mayúscula.
 fn fecha_con_mayuscula(fecha: Fecha) -> String {
@@ -53,6 +74,47 @@ pub fn Bienvenida() -> impl IntoView {
             }
         })
         .collect_view();
+    let estado = EstadoApp::usar();
+    let navegar = use_navigate();
+    // Se lee una sola vez al montar: al pulsar "Empezar de nuevo" la sesión se borra y la tarjeta
+    // no debe cambiar de forma antes de que el router termine de navegar.
+    let previa = estado.sesion_sin_seguir();
+    let ruta_seguir = ruta_para_seguir(&previa);
+    let hay_avance = previa.tiene_avance();
+    let empezar_de_nuevo = Callback::new(move |_| {
+        estado.reiniciar_sesion();
+        navegar(RUTA_ENTREVISTA, Default::default());
+    });
+    let empezar = move |_| estado.reiniciar_sesion();
+    let acciones = if hay_avance {
+        view! {
+            <p class="texto-2">
+                "Ya empezaste tu espacio en este navegador. Puedes seguir o armarlo otra vez."
+            </p>
+            <div class="fila-h">
+                <A href=ruta_seguir attr:class="boton boton-primario">
+                    "Seguir donde quedaste"
+                </A>
+                <Boton
+                    texto="Empezar de nuevo".to_string()
+                    variante=Variante::Secundario
+                    al_hacer_clic=empezar_de_nuevo
+                />
+            </div>
+            <p class="texto-3">"Empezar de nuevo borra tus respuestas y decisiones."</p>
+        }
+        .into_any()
+    } else {
+        view! {
+            <div class="fila-h">
+                <A href=RUTA_ENTREVISTA attr:class="boton boton-primario" on:click=empezar>
+                    "Empezar"
+                </A>
+                <span class="texto-3">"Toma unos 4 minutos"</span>
+            </div>
+        }
+        .into_any()
+    };
     view! {
         <Title text="Bienvenida · Mycelium" />
         <AppShell>
@@ -77,12 +139,7 @@ pub fn Bienvenida() -> impl IntoView {
                     <p class="texto-2">
                         "Solo leo lo que Laura conectó y dejo borradores. Nada sale sin tu sí."
                     </p>
-                    <div class="fila-h">
-                        <A href="/entrevista" attr:class="boton boton-primario">
-                            "Empezar"
-                        </A>
-                        <span class="texto-3">"Toma unos 4 minutos"</span>
-                    </div>
+                    {acciones}
                 </Tarjeta>
                 <Tarjeta titulo="Así va a ir".to_string()>
                     <div>{pasos}</div>
@@ -103,6 +160,43 @@ mod tests {
     use super::*;
 
     const RAYA: char = '\u{2014}';
+
+    fn respuesta(pregunta: u8) -> crate::estado::RespuestaEntrevista {
+        crate::estado::RespuestaEntrevista {
+            pregunta,
+            texto: "x".to_string(),
+        }
+    }
+
+    #[test]
+    fn seguir_va_a_inicio_con_la_entrevista_terminada_o_sin_tocar() {
+        let completa = Sesion {
+            respuestas: (1..=5).map(respuesta).collect(),
+            ..Sesion::inicial()
+        };
+        assert_eq!(ruta_para_seguir(&completa), "/inicio");
+        let solo_reglas = Sesion {
+            acciones_aprobadas: vec!["a".to_string()],
+            ..Sesion::inicial()
+        };
+        assert_eq!(ruta_para_seguir(&solo_reglas), "/inicio");
+    }
+
+    #[test]
+    fn seguir_con_la_entrevista_a_medias_vuelve_a_la_entrevista() {
+        let a_medias = Sesion {
+            respuestas: (1..=3).map(respuesta).collect(),
+            ..Sesion::inicial()
+        };
+        assert_eq!(ruta_para_seguir(&a_medias), "/entrevista");
+    }
+
+    #[test]
+    fn los_textos_de_las_dos_opciones_no_tienen_raya_larga() {
+        let fuente = include_str!("bienvenida.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(!sin_pruebas.contains(RAYA));
+    }
 
     #[test]
     fn la_fecha_de_hoy_empieza_en_mayuscula() {

@@ -102,6 +102,14 @@ fn titulo_acciones(acciones: &[Accion]) -> String {
     }
 }
 
+/// Ayuda bajo el formulario mientras el campo está vacío.
+const TEXTO_AYUDA_VACIO: &str = "Escribe tu pregunta para preguntar.";
+
+/// La ayuda que se muestra bajo el formulario: solo con el campo vacío (o con puros espacios).
+fn ayuda_campo_vacio(texto: &str) -> Option<&'static str> {
+    texto.trim().is_empty().then_some(TEXTO_AYUDA_VACIO)
+}
+
 /// Frase con la que el motor manda a Permisos cuando falta el sí de otra área.
 const PIDE_PERMISOS: &str = "en Permisos";
 
@@ -375,6 +383,7 @@ pub fn Preguntale() -> impl IntoView {
                     autocomplete="off"
                     enterkeyhint="send"
                     aria-label="Tu pregunta"
+                    aria-describedby=move || vacio.get().then_some("ayuda-pregunta")
                     placeholder="Escribe tu pregunta"
                     prop:value=move || texto.get()
                     on:input=move |e| texto.set(event_target_value(&e))
@@ -383,6 +392,11 @@ pub fn Preguntale() -> impl IntoView {
                     "Preguntar"
                 </button>
             </form>
+            {move || {
+                texto
+                    .with(|t| ayuda_campo_vacio(t))
+                    .map(|a| view! { <p class="texto-3" id="ayuda-pregunta">{a}</p> })
+            }}
             <div class="pila" aria-live="polite" aria-busy=ocupado>
                 {contenido}
             </div>
@@ -574,5 +588,30 @@ mod pruebas_a15 {
             let r = motor::preguntar(&c, pregunta, HOY, &reglas);
             assert!(!pide_permisos(&r), "{pregunta}: {}", r.cuerpo);
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a19 {
+    use super::*;
+
+    #[test]
+    fn con_el_campo_vacio_se_ofrece_la_ayuda_y_al_escribir_desaparece() {
+        assert_eq!(
+            ayuda_campo_vacio(""),
+            Some("Escribe tu pregunta para preguntar.")
+        );
+        assert_eq!(
+            ayuda_campo_vacio("   "),
+            Some("Escribe tu pregunta para preguntar."),
+            "solo espacios cuenta como vacío"
+        );
+        assert_eq!(ayuda_campo_vacio("¿Cuánto nos debe Café Altura?"), None);
+        assert_eq!(ayuda_campo_vacio(" a "), None);
+    }
+
+    #[test]
+    fn la_ayuda_no_lleva_raya_larga() {
+        assert!(!TEXTO_AYUDA_VACIO.contains('\u{2014}'));
     }
 }
