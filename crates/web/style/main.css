@@ -527,3 +527,4 @@ h1[tabindex="-1"] { scroll-margin-top: 96px; }
     box-shadow: 0 -10px 24px -8px color-mix(in srgb, var(--f1) 70%, transparent), var(--brillo);
   }
 }
+@media (max-width: 860px) { .superior::before { inset: -10px -10px -22px; } }
