@@ -5,7 +5,7 @@
 Entrada al Hackathon 30X, reto de Mycelium "Comienza con tu segundo cerebro". Hecho en Rust, compilado a WebAssembly y publicado como sitio estático en Cloudflare.
 
 - Demo: https://ilico-segundo-cerebro.martinfurbano.workers.dev
-- Pitch (3 min): PITCH_URL
+- Pitch (2:25): https://ilico-pitch.martinfurbano.workers.dev
 
 ## El problema y la propuesta
 
@@ -119,7 +119,7 @@ cargo test --workspace
 cd crates/web && trunk serve
 ```
 
-Pruebas: `cargo test --workspace` corre **400 pruebas** (155 en `memoria`, 245 en `web`) y pasan todas. Cubren la lógica de datos, permisos, archivos del cerebro, tema (contraste sobre decenas de fondos) y las funciones puras de las páginas.
+Pruebas: `cargo test --workspace` corre **423 pruebas** (157 en `memoria`, 266 en `web`) y pasan todas. Cubren la lógica de datos, permisos, archivos del cerebro, tema (contraste sobre decenas de fondos) y las funciones puras de las páginas.
 
 Despliegue, desde la carpeta `app/`:
 
