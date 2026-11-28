@@ -714,7 +714,7 @@ fn documentos() -> Vec<Documento> {
         documento(
             "Hoja de cartera",
             "Drive > Finanzas",
-            "2 facturas vencidas".to_string(),
+            "Cartera vencida $38.000.000".to_string(),
             Tono::Atencion,
             Some(HOY),
             "Reishi",

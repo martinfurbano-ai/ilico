@@ -400,3 +400,11 @@ details > summary { min-height: 44px; cursor: pointer; }
 .texto-corrido { white-space: pre-line; }
 .enlace-subrayado { text-decoration: underline; text-underline-offset: 3px; }
 @media (min-width: 721px) { .tarjeta > a.boton { align-self: flex-start; } }
+
+/* Tu sí, confirmado: el aviso se materializa (estado, no decoración) */
+[role="status"] > .tarjeta-plana { animation: brotar 260ms var(--ease-out) both; border-left: 3px solid var(--acento); }
+
+/* Pedidos de W5 */
+.lista { margin: 0; padding-left: 22px; }
+.lista > li { margin: 0 0 8px; }
+.recorte-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
