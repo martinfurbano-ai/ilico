@@ -39,6 +39,66 @@ pub struct Lectura {
     pub bloques: Vec<Bloque>,
 }
 
+/// Títulos que memoria escribe en inglés o con el inglés entre paréntesis (así los lee otra IA).
+/// En la vista solo va el español. El archivo no cambia.
+const TITULOS_SOLO_INGLES: [(&str, &str); 2] = [("Memory", "Memoria"), ("About Me", "Sobre mí")];
+const PARENTESIS_EN_INGLES: [&str; 12] = [
+    "Me",
+    "Current Focus",
+    "People",
+    "Tools I Use",
+    "Key Terms",
+    "Vault Map",
+    "Rules",
+    "Identity",
+    "Work",
+    "Relationships",
+    "Boundaries",
+    "Notes",
+];
+
+/// El título como lo ve una persona de ventas: sin el paréntesis en inglés y con los que solo
+/// vienen en inglés traducidos. Cualquier otro título pasa igual.
+pub fn titulo_en_espanol(titulo: &str) -> String {
+    let t = titulo.trim();
+    if let Some((_, es)) = TITULOS_SOLO_INGLES.iter().find(|(en, _)| *en == t) {
+        return (*es).to_string();
+    }
+    if let Some((cabeza, resto)) = t.rsplit_once(" (") {
+        let dentro = resto.strip_suffix(')').unwrap_or("");
+        if PARENTESIS_EN_INGLES.contains(&dentro) && !cabeza.trim().is_empty() {
+            return cabeza.trim().to_string();
+        }
+    }
+    t.to_string()
+}
+
+/// La lectura con los títulos en español. Devuelve una lectura nueva; la de entrada no cambia.
+pub fn lectura_en_espanol(lectura: &Lectura) -> Lectura {
+    let bloques = lectura
+        .bloques
+        .iter()
+        .map(|b| match b {
+            Bloque::Titulo { nivel, texto } => Bloque::Titulo {
+                nivel: *nivel,
+                texto: texto_en_espanol(texto),
+            },
+            otro => otro.clone(),
+        })
+        .collect();
+    Lectura {
+        datos: lectura.datos.clone(),
+        bloques,
+    }
+}
+
+fn texto_en_espanol(texto: &[Trozo]) -> Vec<Trozo> {
+    match texto {
+        [Trozo::Texto(s)] => vec![Trozo::Texto(titulo_en_espanol(s))],
+        otro => otro.to_vec(),
+    }
+}
+
 /// Parte una línea en trozos. Lo que no cierra (un asterisco suelto) queda como texto.
 pub fn trozos(linea: &str) -> Vec<Trozo> {
     let mut salida = Vec::new();
@@ -363,5 +423,89 @@ mod pruebas {
                 assert!(!malo, "{}: marca suelta en {:?}", a.ruta, b);
             }
         }
+    }
+
+    #[test]
+    fn el_titulo_pierde_el_parentesis_en_ingles() {
+        assert_eq!(titulo_en_espanol("Yo (Me)"), "Yo");
+        assert_eq!(
+            titulo_en_espanol("Foco actual (Current Focus)"),
+            "Foco actual"
+        );
+        assert_eq!(titulo_en_espanol("Gente (People)"), "Gente");
+        assert_eq!(
+            titulo_en_espanol("Herramientas que uso (Tools I Use)"),
+            "Herramientas que uso"
+        );
+        assert_eq!(
+            titulo_en_espanol("Términos clave (Key Terms)"),
+            "Términos clave"
+        );
+        assert_eq!(
+            titulo_en_espanol("Mapa del cerebro (Vault Map)"),
+            "Mapa del cerebro"
+        );
+        assert_eq!(titulo_en_espanol("Reglas (Rules)"), "Reglas");
+        assert_eq!(titulo_en_espanol("Identidad (Identity)"), "Identidad");
+        assert_eq!(titulo_en_espanol("Trabajo (Work)"), "Trabajo");
+        assert_eq!(
+            titulo_en_espanol("Relaciones (Relationships)"),
+            "Relaciones"
+        );
+        assert_eq!(titulo_en_espanol("Límites (Boundaries)"), "Límites");
+        assert_eq!(titulo_en_espanol("Notas (Notes)"), "Notas");
+    }
+
+    #[test]
+    fn los_titulos_solo_en_ingles_se_traducen() {
+        assert_eq!(titulo_en_espanol("Memory"), "Memoria");
+        assert_eq!(titulo_en_espanol("About Me"), "Sobre mí");
+    }
+
+    #[test]
+    fn un_titulo_en_espanol_o_con_otro_parentesis_no_cambia() {
+        assert_eq!(
+            titulo_en_espanol("Permisos entre áreas"),
+            "Permisos entre áreas"
+        );
+        assert_eq!(titulo_en_espanol("Cartera (USD)"), "Cartera (USD)");
+        assert_eq!(titulo_en_espanol("Qué sigue"), "Qué sigue");
+        assert_eq!(
+            titulo_en_espanol("Dónde vive cada cosa"),
+            "Dónde vive cada cosa"
+        );
+    }
+
+    #[test]
+    fn la_lectura_en_espanol_cambia_solo_los_titulos_y_no_toca_la_original() {
+        let original = leer(
+            "---\ntype: memory\n---\n# Memory\n## Yo (Me)\nSofía es jefa. (Me)\n- Rules (Rules)",
+        );
+        let vista = lectura_en_espanol(&original);
+        assert_eq!(vista.datos, original.datos);
+        assert_eq!(
+            vista.bloques[0],
+            Bloque::Titulo {
+                nivel: 1,
+                texto: vec![t("Memoria")]
+            }
+        );
+        assert_eq!(
+            vista.bloques[1],
+            Bloque::Titulo {
+                nivel: 2,
+                texto: vec![t("Yo")]
+            }
+        );
+        // Párrafos y listas quedan como estaban.
+        assert_eq!(vista.bloques[2..], original.bloques[2..]);
+        // La entrada no se mutó.
+        assert_eq!(
+            original.bloques[0],
+            Bloque::Titulo {
+                nivel: 1,
+                texto: vec![t("Memory")]
+            }
+        );
     }
 }

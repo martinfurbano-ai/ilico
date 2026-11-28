@@ -3,6 +3,8 @@
 //! Todo el color sale de las clases y variables de style/main.css; aquí no hay colores fijos.
 //! Las firmas del contrato (docs/CONTRATOS.md) se conservan; lo añadido es opcional.
 
+use std::collections::HashSet;
+
 use leptos::{ev, html, portal::Portal, prelude::*};
 use leptos_router::hooks::{use_location, use_navigate};
 use memoria::model::{Accion, Cita, Cliente, Fuente, TipoAccion, Tono};
@@ -29,7 +31,7 @@ pub enum TamanoAvatar {
 }
 
 /// Alto mínimo táctil de 44 px (la hoja de estilos todavía da 42 px a .boton y 41 px a .nav-item).
-const ALTO_TACTIL: &str = "min-height: 44px";
+pub(crate) const ALTO_TACTIL: &str = "min-height: 44px";
 const RUTA_PREGUNTALE: &str = "/preguntale";
 const ID_VISITA_RESPALDO: &str = "hotel-casa-verde";
 const ID_TITULO_APROBACION: &str = "aprobacion-titulo";
@@ -379,11 +381,12 @@ pub fn Fila(titulo: String, subtitulo: String, children: Children) -> impl IntoV
 }
 
 /// Un honguito está trabajando: orbe que respira, texto y puntos.
-/// Firma: Pensando(texto: String).
+/// Firma: Pensando(texto: String, mudo: bool (opcional, false)). Con "mudo" no es región de estado.
 #[component]
-pub fn Pensando(texto: String) -> impl IntoView {
+pub fn Pensando(texto: String, #[prop(optional)] mudo: bool) -> impl IntoView {
+    let rol = rol_de_pensando(mudo);
     view! {
-        <div class="pensando" role="status" aria-live="polite">
+        <div class="pensando" role=rol aria-live=rol.map(|_| "polite")>
             <span class="orbe orbe-pensando" aria-hidden="true"></span>
             <span>{texto}</span>
             <span class="pensando-puntos" aria-hidden="true">
@@ -417,10 +420,10 @@ pub fn Cifra(
 // Fuentes
 // ---------------------------------------------------------------------------
 
-/// Letras mínimas para que una palabra cuente al comparar ubicación y detalle.
-const LETRAS_MINIMAS_PALABRA: usize = 3;
-/// Cuántas palabras iniciales iguales bastan para decir que el detalle repite la ubicación.
-const PALABRAS_DE_INICIO: usize = 3;
+/// Palabras que no dicen nada por sí solas al comparar ubicación y detalle (ya sin tildes).
+const PALABRAS_VACIAS: [&str; 14] = [
+    "con", "de", "del", "la", "el", "los", "las", "en", "y", "a", "por", "para", "un", "una",
+];
 
 /// Minúscula y sin tilde: "Ríos" y "RIOS" son la misma palabra.
 fn sin_tilde(c: char) -> char {
@@ -435,52 +438,98 @@ fn sin_tilde(c: char) -> char {
     }
 }
 
-/// Las palabras de un texto, en minúscula y sin tildes, en el orden en que aparecen.
-fn palabras_normales(texto: &str) -> Vec<String> {
-    texto
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            p.chars()
-                .flat_map(char::to_lowercase)
-                .map(sin_tilde)
-                .collect()
-        })
-        .collect()
-}
-
-/// Solo las palabras que dicen algo (tres letras o más).
-fn palabras_significativas(palabras: &[String]) -> Vec<&String> {
+/// Las palabras de un texto en minúscula y sin tildes, cada una con el byte donde empieza en el
+/// texto original (para poder devolver el resto tal como se escribió).
+fn palabras_con_inicio(texto: &str) -> Vec<(usize, String)> {
+    let normal = |p: &str| -> String {
+        p.chars()
+            .flat_map(char::to_lowercase)
+            .map(sin_tilde)
+            .collect()
+    };
+    let mut palabras = Vec::new();
+    let mut inicio: Option<usize> = None;
+    for (i, c) in texto.char_indices() {
+        match (c.is_alphanumeric(), inicio) {
+            (true, None) => inicio = Some(i),
+            (false, Some(desde)) => {
+                palabras.push((desde, normal(&texto[desde..i])));
+                inicio = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(desde) = inicio {
+        palabras.push((desde, normal(&texto[desde..])));
+    }
     palabras
-        .iter()
-        .filter(|p| p.chars().count() >= LETRAS_MINIMAS_PALABRA)
-        .collect()
 }
 
-/// El detalle mono de una cita solo se muestra si dice algo nuevo. Se compara por palabras:
-/// se oculta si todas las suyas ya están en la ubicación (o al revés), o si ambos empiezan igual.
+/// Signos que marcan una pausa entre lo que la ubicación ya dijo y lo nuevo del detalle.
+const PAUSAS: [char; 9] = [',', ';', ':', '(', ')', '·', '.', '!', '?'];
+
+fn es_vacia(palabra: &str) -> bool {
+    PALABRAS_VACIAS.contains(&palabra)
+}
+
+/// El detalle mono de una cita solo se muestra si dice algo nuevo, y solo lo nuevo. Se compara
+/// por palabras: las vacías ("con", "de", "la"...) no cuentan. Sin ninguna palabra significativa
+/// nueva se oculta; si no, se quita el prefijo que la ubicación ya dijo (y la puntuación inicial).
 fn detalle_visible(ubicacion: &str, detalle: &str) -> Option<String> {
-    let propio = palabras_normales(detalle);
-    if propio.is_empty() {
+    let propias = palabras_con_inicio(detalle);
+    if propias.is_empty() {
         return None;
     }
-    let visible = Some(detalle.trim().to_string());
-    let de_ubicacion = palabras_normales(ubicacion);
-    let sig_ubicacion = palabras_significativas(&de_ubicacion);
-    if sig_ubicacion.is_empty() {
-        return visible;
+    let completo = detalle.trim().to_string();
+    let de_ubicacion = palabras_con_inicio(ubicacion);
+    if de_ubicacion.is_empty() {
+        return Some(completo);
     }
-    let sig_detalle = palabras_significativas(&propio);
-    let detalle_ya_dicho =
-        !sig_detalle.is_empty() && sig_detalle.iter().all(|p| sig_ubicacion.contains(p));
-    let ubicacion_ya_dicha = sig_ubicacion.iter().all(|p| sig_detalle.contains(p));
-    let mismo_inicio = propio.len() >= PALABRAS_DE_INICIO
-        && de_ubicacion.len() >= PALABRAS_DE_INICIO
-        && propio[..PALABRAS_DE_INICIO] == de_ubicacion[..PALABRAS_DE_INICIO];
-    if detalle_ya_dicho || ubicacion_ya_dicha || mismo_inicio {
+    let dichas: HashSet<&str> = de_ubicacion.iter().map(|(_, p)| p.as_str()).collect();
+    let hay_nuevo = propias
+        .iter()
+        .any(|(_, p)| !es_vacia(p) && !dichas.contains(p.as_str()));
+    if !hay_nuevo {
         return None;
     }
-    visible
+    // Prefijo ya dicho: palabras de la ubicación o vacías, con al menos una que diga algo.
+    let largo_prefijo = propias
+        .iter()
+        .take_while(|(_, p)| es_vacia(p) || dichas.contains(p.as_str()))
+        .count();
+    let prefijo_dice_algo = propias[..largo_prefijo].iter().any(|(_, p)| !es_vacia(p));
+    if !prefijo_dice_algo {
+        return Some(completo);
+    }
+    // Solo se recorta en una pausa (coma, paréntesis, dos puntos...); si no, quedaría un fragmento.
+    let siguiente = propias[largo_prefijo].0;
+    let ultima_dicha = propias[..largo_prefijo]
+        .iter()
+        .rev()
+        .find(|(_, p)| !es_vacia(p))
+        .map_or(0, |(i, _)| *i);
+    let entre = &detalle[ultima_dicha..siguiente];
+    if !entre.chars().any(|c| PAUSAS.contains(&c)) {
+        return Some(completo);
+    }
+    Some(detalle[siguiente..].trim().to_string())
+}
+
+/// Rol de la fila "Pensando": una región de estado, salvo que otra del mismo bloque ya avise.
+fn rol_de_pensando(mudo: bool) -> Option<&'static str> {
+    (!mudo).then_some("status")
+}
+
+/// Brillo blanco (parte de 0 a 1) de la última regla `.boton-primario { box-shadow: inset ...`.
+#[cfg(test)]
+fn brillo_de_css(css: &str) -> Option<f32> {
+    const MARCA: &str = ".boton-primario { box-shadow: inset 0 1px 0 rgb(255 255 255 / ";
+    let resto = &css[css.rfind(MARCA)? + MARCA.len()..];
+    let numero: String = resto
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    numero.parse().ok()
 }
 
 /// Una cita: ícono de la fuente, ubicación y, en mono, el detalle (minuto, página, fragmento).
@@ -898,8 +947,21 @@ pub fn AppShell(children: Children) -> impl IntoView {
         }
     };
 
+    // El enlace salta al contenido y le pasa el foco. El router atrapa los clics en enlaces, así
+    // que se evita su navegación para que el foco llegue de verdad al contenido.
+    let saltar = move |e: ev::MouseEvent| {
+        e.prevent_default();
+        if let Some(destino) = document()
+            .get_element_by_id("contenido")
+            .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = destino.focus();
+        }
+    };
+
     view! {
         <div class="app">
+            <a class="saltar" href="#contenido" on:click=saltar>"Saltar al contenido"</a>
             <nav class="lateral" aria-label="Principal">
                 <div class="marca">
                     <span class="marca-punto" aria-hidden="true"></span>
@@ -935,7 +997,7 @@ pub fn AppShell(children: Children) -> impl IntoView {
                         <Avatar nombre="Sofía".to_string() agente=false />
                     </div>
                 </header>
-                <main class="contenido">
+                <main class="contenido" id="contenido" tabindex="-1">
                     {children()}
                     <footer>
                         <p class="texto-3">"Datos de ejemplo de una empresa ficticia."</p>
@@ -998,7 +1060,12 @@ mod pruebas {
             detalle_visible("Tu forma de escribir", "TU FORMA, DE ESCRIBIR."),
             None
         );
-        assert_eq!(detalle_visible("Tu forma", "Tu forma de escribir"), None);
+        // Sin una pausa (coma, paréntesis, dos puntos) tras lo ya dicho, recortar dejaría un
+        // fragmento suelto: se muestra completo.
+        assert_eq!(
+            detalle_visible("Tu forma", "Tu forma de escribir"),
+            Some("Tu forma de escribir".to_string())
+        );
         assert_eq!(
             detalle_visible("Reunión de ventas", "min 14:20"),
             Some("min 14:20".to_string())
@@ -1008,15 +1075,101 @@ mod pruebas {
     }
 
     #[test]
-    fn detalle_visible_oculta_el_detalle_de_la_llamada_con_paula() {
+    fn detalle_visible_muestra_solo_lo_nuevo_de_la_llamada_con_paula() {
         use super::detalle_visible;
         assert_eq!(
             detalle_visible(
                 "Llamada con Paula Ríos",
                 "Llamada con Paula, 23 de noviembre (minuto 14)"
             ),
+            Some("23 de noviembre (minuto 14)".to_string())
+        );
+    }
+
+    #[test]
+    fn detalle_visible_ignora_las_palabras_vacias() {
+        use super::detalle_visible;
+        // Sin ninguna palabra significativa nueva, el detalle se oculta.
+        assert_eq!(
+            detalle_visible("Llamada con Paula Ríos", "Llamada con la Paula"),
             None
         );
+        assert_eq!(
+            detalle_visible("Acta del comité de precios", "el Comité, de los precios"),
+            None
+        );
+        // Un detalle hecho solo de palabras vacías no aporta nada.
+        assert_eq!(detalle_visible("Reunión de ventas", "de la"), None);
+        // Un prefijo de puras palabras vacías no se quita: "a las 3 pm" se queda entero.
+        assert_eq!(
+            detalle_visible("Reunión de ventas", "a las 3 pm"),
+            Some("a las 3 pm".to_string())
+        );
+        // El número es una palabra que dice algo, aunque tenga una o dos cifras; sin pausa
+        // antes, el detalle sale completo.
+        assert_eq!(
+            detalle_visible("Llamada con Paula Ríos", "con Paula 14"),
+            Some("con Paula 14".to_string())
+        );
+    }
+
+    #[test]
+    fn detalle_visible_quita_el_prefijo_ya_dicho_y_la_puntuacion_inicial() {
+        use super::detalle_visible;
+        assert_eq!(
+            detalle_visible("Llamada con Paula Ríos", "(Paula Ríos), minuto 14"),
+            Some("minuto 14".to_string())
+        );
+        assert_eq!(
+            detalle_visible(
+                "Tu forma de escribir",
+                "¡Tu forma, de escribir! y 340 correos"
+            ),
+            Some("340 correos".to_string())
+        );
+        // Lo que no empieza igual se muestra completo.
+        assert_eq!(
+            detalle_visible("Llamada con Paula Ríos", "Minuto 14 de la llamada"),
+            Some("Minuto 14 de la llamada".to_string())
+        );
+    }
+
+    #[test]
+    fn detalle_visible_funciona_con_unicode() {
+        use super::detalle_visible;
+        assert_eq!(
+            detalle_visible("Ñandú", "¡Ñandú! 3 patas"),
+            Some("3 patas".to_string())
+        );
+        assert_eq!(detalle_visible("Ñandú", "ÑANDÚ"), None);
+    }
+
+    #[test]
+    fn el_brillo_del_boton_en_css_es_el_del_modelo_del_tema() {
+        use super::brillo_de_css;
+        let css = include_str!("../style/main.css");
+        let en_css = brillo_de_css(css).expect("la ultima regla .boton-primario con brillo inset");
+        assert!(
+            (en_css - memoria::tema::BRILLO_BOTON).abs() < 1e-6,
+            "CSS {en_css}, tema {}",
+            memoria::tema::BRILLO_BOTON
+        );
+    }
+
+    #[test]
+    fn brillo_de_css_lee_la_ultima_regla_y_distingue_otro_valor() {
+        use super::brillo_de_css;
+        let css = ".boton-primario { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 8px 20px; }\n.boton-primario { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 8px 20px; }";
+        assert_eq!(brillo_de_css(css), Some(0.18));
+        assert_ne!(brillo_de_css(&css.replace("0.18", "0.30")), Some(0.18));
+        assert_eq!(brillo_de_css(".boton { color: red }"), None);
+    }
+
+    #[test]
+    fn pensando_mudo_no_es_una_region_de_estado() {
+        use super::rol_de_pensando;
+        assert_eq!(rol_de_pensando(false), Some("status"));
+        assert_eq!(rol_de_pensando(true), None);
     }
 
     #[test]
@@ -1160,5 +1313,42 @@ mod pruebas {
         let sin = vec![cliente("c1", "Café Altura")];
         assert_eq!(id_visita(&sin), "c1");
         assert_eq!(id_visita(&[]), "hotel-casa-verde");
+    }
+
+    #[test]
+    fn el_shell_empieza_con_saltar_al_contenido_y_el_main_es_su_destino() {
+        let fuente = include_str!("components.rs");
+        let shell = fuente
+            .split("pub fn AppShell")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(test)]").next())
+            .unwrap_or_default();
+        let saltar = shell
+            .find(r#"class="saltar""#)
+            .expect("falta el enlace saltar");
+        let lateral = shell.find(r#"class="lateral""#).expect("falta el lateral");
+        assert!(saltar < lateral, "saltar debe ser el primer enfocable");
+        assert!(shell.contains(r##"href="#contenido""##));
+        assert!(shell.contains("Saltar al contenido"));
+        let main = shell.find("<main").expect("falta main");
+        let cierre = shell[main..].find('>').expect("main sin cierre") + main;
+        let etiqueta = &shell[main..cierre];
+        assert!(etiqueta.contains(r#"id="contenido""#));
+        assert!(etiqueta.contains(r#"tabindex="-1""#));
+    }
+
+    #[test]
+    fn el_id_contenido_existe_una_sola_vez_en_el_codigo_de_la_app() {
+        let total: usize = [
+            include_str!("components.rs")
+                .split("mod pruebas {")
+                .next()
+                .unwrap_or_default(),
+            include_str!("main.rs"),
+        ]
+        .iter()
+        .map(|s| s.matches(r#"id="contenido""#).count())
+        .sum();
+        assert_eq!(total, 1);
     }
 }

@@ -62,7 +62,10 @@ const CIFRAS: [(Fuente, &str); 4] = [
     (Fuente::Slack, "Canales de Slack"),
 ];
 const SUGERENCIA: &str = "Toca una fuente o un nombre para ver con qué se cruza.";
-const VACIO: &str = "Aún no hay fuentes. Conecta una y el mapa empieza a crecer.";
+const VACIO: &str =
+    "Laura ya conectó estas fuentes. Celia empieza a leerlas con tu primera respuesta.";
+/// Sin ninguna fuente encendida porque Sofía las apagó todas.
+const VACIO_APAGADAS: &str = "Apagaste todas las fuentes, por eso el mapa está vacío.";
 
 /// Geometría. Las x son porcentajes del ancho del mapa; las y, píxeles.
 const MARGEN: f64 = 3.0;
@@ -457,6 +460,34 @@ fn nota_sin_usar(fuente: Fuente, fuentes_respondidas: bool) -> &'static str {
     }
 }
 
+/// Si Sofía dejó apagada esta fuente de Laura: ya contestó la pregunta de fuentes, o apagó el
+/// interruptor ahora mismo (sin esperar a Continuar). Se sabe porque las respuestas 1 y 2 encienden
+/// sus fuentes; si una de esas falta, la apagó ella.
+fn fuente_apagada(
+    fuente: Fuente,
+    respuestas: &[RespuestaEntrevista],
+    conectadas: &[Fuente],
+) -> bool {
+    if !CONECTADAS_POR_LAURA.contains(&fuente) || conectadas.contains(&fuente) {
+        return false;
+    }
+    if fuentes_respondidas(respuestas) {
+        return true;
+    }
+    respuestas
+        .iter()
+        .any(|r| super::entrevista::fuentes_al_responder(r.pregunta).contains(&fuente))
+}
+
+/// Lo que dice el mapa cuando no hay ninguna fuente encendida: o Laura las conectó y Celia aún no
+/// empieza, o Sofía las apagó todas.
+fn texto_vacio(respuestas: &[RespuestaEntrevista], conectadas: &[Fuente]) -> &'static str {
+    let apagada = CONECTADAS_POR_LAURA
+        .iter()
+        .any(|f| fuente_apagada(*f, respuestas, conectadas));
+    if apagada { VACIO_APAGADAS } else { VACIO }
+}
+
 /// Número de la pregunta de la entrevista que pregunta qué fuentes usa Sofía.
 const PREGUNTA_DE_FUENTES: u8 = 3;
 
@@ -518,8 +549,13 @@ pub fn MapaVivo(
             .map(|id| parcial.with(|m| vecinos(m, &id)))
             .unwrap_or_default()
     });
-    // Mientras Sofía no responde la pregunta de fuentes, lo de Laura no se marca como "no la usas".
-    let respondida = Memo::new(move |_| estado.respuestas.with(|r| fuentes_respondidas(r)));
+    // Lo de Laura se marca "No la usas" cuando Sofía lo apaga (en el acto) o ya respondió la pregunta
+    // de fuentes; antes de eso sigue "Conectada por Laura".
+    let apagada = move |fuente: Fuente| {
+        estado
+            .respuestas
+            .with(|r| fuentes.with(|f| fuente_apagada(fuente, r, f)))
+    };
     let reducido = movimiento_reducido();
     let inicial = StoredValue::new(true);
     Effect::new(move |_| inicial.set_value(false));
@@ -545,7 +581,7 @@ pub fn MapaVivo(
             medidas.fuente
         );
         if !conectada {
-            let nota = move || nota_sin_usar(fuente, respondida.get());
+            let nota = move || nota_sin_usar(fuente, apagada(fuente));
             return view! {
                 <div
                     class="chip-fuente"
@@ -741,7 +777,9 @@ pub fn MapaVivo(
                     children=cajas_nombre
                 />
                 <Show when=move || fuentes.with(|f| f.is_empty())>
-                    <p class="texto-2" style="position: absolute; left: 62%; right: 3%; top: 50%; transform: translateY(-50%); text-align: left">{VACIO}</p>
+                    <p class="texto-2" style="position: absolute; left: 62%; right: 3%; top: 50%; transform: translateY(-50%); text-align: left">
+                        {move || estado.respuestas.with(|r| fuentes.with(|f| texto_vacio(r, f)))}
+                    </p>
                 </Show>
             </div>
             <p class="texto-2" role="status" aria-live="polite">{frase}</p>
@@ -916,6 +954,105 @@ mod pruebas {
                 assert!(!nota_sin_usar(f, respondida).contains('\u{2014}'));
             }
         }
+    }
+
+    const TODAS_LAS_DE_LAURA: [Fuente; 6] = CONECTADAS_POR_LAURA;
+
+    fn sin(fuente: Fuente) -> Vec<Fuente> {
+        TODAS_LAS_DE_LAURA
+            .iter()
+            .copied()
+            .filter(|f| *f != fuente)
+            .collect()
+    }
+
+    #[test]
+    fn antes_de_responder_nada_las_fuentes_de_laura_no_estan_apagadas() {
+        for f in CONECTADAS_POR_LAURA {
+            assert!(!fuente_apagada(f, &[], &[]), "{f:?}");
+            assert!(!fuente_apagada(
+                f,
+                &[respuesta(1)],
+                &[Fuente::Gmail, Fuente::Drive]
+            ));
+        }
+    }
+
+    #[test]
+    fn la_fuente_que_sofia_apaga_en_la_pregunta_3_se_marca_en_el_acto() {
+        // Preguntas 1 y 2 respondidas, la 3 abierta: Sofía apaga WhatsApp sin pulsar Continuar.
+        let respuestas = [respuesta(1), respuesta(2)];
+        assert!(fuente_apagada(
+            Fuente::WhatsApp,
+            &respuestas,
+            &sin(Fuente::WhatsApp)
+        ));
+        assert_eq!(
+            nota_sin_usar(
+                Fuente::WhatsApp,
+                fuente_apagada(Fuente::WhatsApp, &respuestas, &sin(Fuente::WhatsApp))
+            ),
+            "No la usas"
+        );
+        // Las que siguen encendidas no se marcan.
+        assert!(!fuente_apagada(
+            Fuente::Gmail,
+            &respuestas,
+            &sin(Fuente::WhatsApp)
+        ));
+    }
+
+    #[test]
+    fn apagar_una_fuente_de_la_pregunta_1_tambien_cuenta_si_la_2_aun_no_se_responde() {
+        assert!(fuente_apagada(
+            Fuente::Gmail,
+            &[respuesta(1)],
+            &[Fuente::Drive]
+        ));
+        // WhatsApp la enciende la pregunta 2, que todavía no pasó.
+        assert!(!fuente_apagada(
+            Fuente::WhatsApp,
+            &[respuesta(1)],
+            &[Fuente::Drive]
+        ));
+    }
+
+    #[test]
+    fn con_la_pregunta_3_respondida_toda_fuente_de_laura_fuera_esta_apagada() {
+        let respuestas = [respuesta(1), respuesta(2), respuesta(3)];
+        for f in CONECTADAS_POR_LAURA {
+            assert!(fuente_apagada(f, &respuestas, &[]), "{f:?}");
+            assert!(
+                !fuente_apagada(f, &respuestas, &[f]),
+                "{f:?} sigue encendida"
+            );
+        }
+        // Zoom no es de Laura: nunca es "No la usas".
+        assert!(!fuente_apagada(Fuente::Zoom, &respuestas, &[]));
+    }
+
+    #[test]
+    fn el_mapa_vacio_no_dice_que_hay_que_conectar_ni_que_no_hay_fuentes() {
+        assert_eq!(
+            texto_vacio(&[], &[]),
+            "Laura ya conectó estas fuentes. Celia empieza a leerlas con tu primera respuesta."
+        );
+        assert!(!VACIO.contains("Conecta una"));
+        assert!(!VACIO.contains("Aún no hay fuentes"));
+        assert!(!VACIO.contains('\u{2014}'));
+    }
+
+    #[test]
+    fn el_mapa_vacio_tras_apagar_todo_lo_dice_distinto() {
+        let respuestas = [respuesta(1), respuesta(2)];
+        let texto = texto_vacio(&respuestas, &[]);
+        assert_ne!(texto, VACIO);
+        assert!(texto.contains("Apagaste"));
+        assert!(!texto.contains('\u{2014}'));
+        assert_eq!(
+            texto_vacio(&[respuesta(1), respuesta(2), respuesta(3)], &[]),
+            texto
+        );
     }
 
     #[test]

@@ -581,3 +581,20 @@ h1, h2, h3, [tabindex="-1"] { scroll-margin-top: 112px; scroll-margin-bottom: 12
 /* El botón fantasma suelto se lee como acción, no como texto */
 .pila > .boton-fantasma, div:not([class]) > .boton-fantasma:only-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
 .buscador { min-height: 48px; }
+.fila-h > .boton-fantasma:only-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+/* Ronda 9 de la compuerta (coordinador) */
+/* Campos de texto: borde que se distingue del vidrio y anillo de acento al enfocar */
+.buscador, .entrada { border-color: color-mix(in srgb, var(--tinta) 30%, transparent); }
+.buscador:focus-within, .entrada:focus-within { outline: 2px solid var(--acento); outline-offset: 2px; border-color: var(--acento-borde); }
+/* Las notas de las fuentes del mapa en tinta-2 */
+button.chip-fuente .texto-3 { color: var(--tinta-2); }
+/* Barra fija de la entrevista: sólida, porque su desenfoque no actúa dentro de la tarjeta de vidrio */
+@media (max-width: 860px) {
+  .acciones-fijas { background: var(--f1); -webkit-backdrop-filter: none; backdrop-filter: none; padding: 8px 10px; }
+}
+/* Botón fantasma suelto alineado con la columna de texto */
+.fila-h > .boton-fantasma:only-child { margin-inline-start: -12px; }
+/* Enlace para saltar al contenido: visible solo con el foco */
+.saltar { position: fixed; left: 16px; top: 12px; z-index: 50; padding: 10px 16px; border-radius: 12px; background: var(--acento); color: var(--acento-tinta); font-weight: 600; transform: translateY(-160%); transition: transform 160ms var(--ease); }
+.saltar:focus, .saltar:focus-visible { transform: none; }
+#contenido:focus, #contenido:focus-visible { outline: none; }

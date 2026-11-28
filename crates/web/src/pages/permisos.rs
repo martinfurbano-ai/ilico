@@ -852,7 +852,7 @@ fn FilaRegla(
             let r = regla.get()?;
             if esta_en_bandeja.get() {
                 return Some(
-                    view! { <Pensando texto=format!("{dueno} está mirando la propuesta") /> }
+                    view! { <Pensando texto=format!("{dueno} está mirando la propuesta") mudo=true /> }
                         .into_any(),
                 );
             }
@@ -959,6 +959,27 @@ mod pruebas {
     use super::*;
     use memoria::corpus::andina;
     use web_sys::ScrollBehavior;
+
+    #[test]
+    fn al_mandar_la_cartera_solo_el_aviso_es_region_de_estado() {
+        let fuente = include_str!("permisos.rs");
+        let codigo = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        // El aviso de arriba es la única región de estado de la pantalla.
+        assert_eq!(codigo.matches("role=\"status\"").count(), 1);
+        // La fila "está mirando la propuesta" se ve, pero no se anuncia dos veces.
+        let usos: Vec<&str> = codigo
+            .match_indices("<Pensando")
+            .map(|(i, _)| &codigo[i..])
+            .collect();
+        assert!(!usos.is_empty());
+        for uso in usos {
+            let etiqueta = uso.split("/>").next().unwrap_or_default();
+            assert!(
+                etiqueta.contains("mudo=true"),
+                "Pensando sin mudo: {etiqueta}"
+            );
+        }
+    }
 
     fn id_de(reglas: &[ReglaCompartir], dato: &str) -> String {
         reglas

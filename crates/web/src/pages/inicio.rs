@@ -18,6 +18,8 @@ use crate::components::{
 };
 use crate::estado::EstadoApp;
 
+use super::descuento::{SalidaCartera, salida_de_cartera};
+
 /// Un cliente sin respuesta hace al menos este número de días cuenta como "se enfría".
 const DIAS_FRIO: i64 = 14;
 /// Último día de noviembre, para "faltan N días" de la meta de ventas.
@@ -237,17 +239,37 @@ const DATO_CARTERA: &str = "cartera";
 /// Los pedidos a Martín de la Bandeja nacen con este prefijo de id (ver `motor::bandeja`).
 const PREFIJO_PEDIDO_A_MARTIN: &str = "acc-pedido-martin-";
 
+/// Dónde se revisa el pedido a Martín por la cartera cerrada, y cómo se llama el enlace.
+const RUTA_DESCUENTO: &str = "/descuento";
+const TEXTO_ENLACE_PEDIDO: &str = "Ver el pedido en Descuentos";
+
+fn es_pedido_a_martin(accion: &Accion) -> bool {
+    accion.id.starts_with(PREFIJO_PEDIDO_A_MARTIN)
+}
+
+fn cartera_abierta(reglas: &[ReglaCompartir]) -> bool {
+    nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA) != Nivel::Nunca
+}
+
 /// La Bandeja que ve Sofía según lo que Finanzas comparte. Con la cartera aprobada ella misma ve
 /// quién está al día, así que el pedido "Pide el sí de Martín" sobre la cartera ya no tiene
-/// sentido y se retira (el descuento se revisa en /descuento). Lista nueva; la original no cambia.
+/// sentido y se retira (el descuento se revisa en /descuento). Con la cartera cerrada solo se
+/// queda mientras Martín todavía puede decir que sí; si rechazó la regla o el nivel es Nunca, pedirlo
+/// de nuevo no abre nada y también se retira. Lista nueva; la original no cambia.
 pub fn bandeja_segun_cartera(acciones: &[Accion], reglas: &[ReglaCompartir]) -> Vec<Accion> {
-    let cartera_visible =
-        nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA) != Nivel::Nunca;
+    let se_queda_el_pedido =
+        !cartera_abierta(reglas) && salida_de_cartera(reglas) == SalidaCartera::PedirAqui;
     acciones
         .iter()
-        .filter(|a| !(cartera_visible && a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN)))
+        .filter(|a| se_queda_el_pedido || !es_pedido_a_martin(a))
         .cloned()
         .collect()
+}
+
+/// Con la cartera cerrada el pedido a Martín no se aprueba aquí (el sí nunca llegaría): lleva a
+/// /descuento, donde se pide y se espera. Con la cartera abierta, o en cualquier otra acción, None.
+fn enlace_de_pedido(accion: &Accion, reglas: &[ReglaCompartir]) -> Option<&'static str> {
+    (es_pedido_a_martin(accion) && !cartera_abierta(reglas)).then_some(RUTA_DESCUENTO)
 }
 
 /// La tarjeta de cartera vencida según lo que Finanzas comparte: sin permiso no hay cifra ni
@@ -481,7 +503,21 @@ pub fn FilaAccion(
             view! { <Estado texto="Descartada".to_string() tono=Tono::Neutro /> }.into_any()
         }
     };
+    let enlace = estado
+        .reglas
+        .with_untracked(|r| enlace_de_pedido(&accion, r));
     let accion_fila = move || match situacion.get() {
+        EstadoFila::Pendiente if enlace.is_some() => view! {
+            <a
+                class=move || {
+                    if destacada.get() { "boton boton-primario" } else { "boton boton-secundario" }
+                }
+                href=RUTA_DESCUENTO
+            >
+                {TEXTO_ENLACE_PEDIDO}
+            </a>
+        }
+        .into_any(),
         EstadoFila::Pendiente => {
             let a = para_abrir.clone();
             let nombre = nombre_boton.clone();
@@ -729,16 +765,49 @@ mod tests {
         let propuestas = reglas_propuestas();
         let bandeja = motor::bandeja(&c, HOY, &propuestas);
         assert_eq!(bandeja_segun_cartera(&bandeja, &propuestas), bandeja);
-        // Aprobada pero cerrada (nivel Nunca): Sofía sigue sin ver la cartera.
-        let cerrada: Vec<ReglaCompartir> = aprobar(&propuestas, "fin-ventas-cartera")
+    }
+
+    #[test]
+    fn si_martin_no_va_a_abrir_la_cartera_el_pedido_se_retira() {
+        // Rechazada, o aprobada en Nunca: pedir el sí otra vez no abre nada, es un callejón sin salida.
+        let c = andina();
+        for (estado, nivel) in [
+            (EstadoRegla::Rechazada, Nivel::Completo),
+            (EstadoRegla::Aprobada, Nivel::Nunca),
+        ] {
+            let reglas = cartera(estado, nivel);
+            let con_pedido = motor::bandeja(&c, HOY, &reglas);
+            assert!(
+                con_pedido
+                    .iter()
+                    .any(|a| a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN))
+            );
+            let vista = bandeja_segun_cartera(&con_pedido, &reglas);
+            assert!(
+                !vista
+                    .iter()
+                    .any(|a| a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN)),
+                "{estado:?} {nivel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn con_la_cartera_cerrada_el_pedido_lleva_a_descuentos_y_no_a_un_panel_sin_salida() {
+        let c = andina();
+        let propuestas = reglas_propuestas();
+        let pedido = motor::bandeja(&c, HOY, &propuestas)
             .into_iter()
-            .map(|r| ReglaCompartir {
-                nivel: Nivel::Nunca,
-                ..r
-            })
-            .collect();
-        let con_pedido = motor::bandeja(&c, HOY, &cerrada);
-        assert_eq!(bandeja_segun_cartera(&con_pedido, &cerrada), con_pedido);
+            .find(|a| a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN))
+            .expect("pedido a Martín");
+        assert_eq!(enlace_de_pedido(&pedido, &propuestas), Some("/descuento"));
+        // Con la cartera abierta el panel es el de siempre.
+        assert_eq!(enlace_de_pedido(&pedido, &cartera_aprobada()), None);
+        // Los demás borradores nunca cambian de destino.
+        let otro = accion("acc-borrador-1", TipoAccion::BorradorCorreo, None);
+        assert_eq!(enlace_de_pedido(&otro, &propuestas), None);
+        assert_eq!(TEXTO_ENLACE_PEDIDO, "Ver el pedido en Descuentos");
+        assert!(!TEXTO_ENLACE_PEDIDO.contains('\u{2014}'));
     }
 
     /// Las reglas con la cartera de Finanzas ya aprobada por Martín.

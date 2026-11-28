@@ -127,7 +127,7 @@ const MIN_TEXTO: f64 = 4.5;
 /// Texto del boton primario (`acento_tinta` sobre `acento`), con y sin su brillo blanco inset.
 const MIN_BOTON: f64 = 5.0;
 /// Parte de blanco que el brillo inset del boton suma al relleno.
-const BRILLO_BOTON: f32 = 0.18;
+pub const BRILLO_BOTON: f32 = 0.18;
 /// Texto pequeno (11 a 13 px, etiquetas y notas): margen sobre 4.5 porque la mancha local puede
 /// quedar por debajo del promedio de las muestras.
 const MIN_TEXTO_PEQUENO: f64 = 5.0;

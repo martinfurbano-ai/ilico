@@ -13,7 +13,7 @@ use memoria::motor;
 
 use super::inicio::{Aprobacion, AvisoAccion, FilaAccion, PanelDeAccion};
 use crate::components::{
-    AppShell, Avatar, Boton, DeDondeSalio, Encabezado, Estado, Pensando, Tarjeta, Variante,
+    ALTO_TACTIL, AppShell, Avatar, DeDondeSalio, Encabezado, Estado, Pensando, Tarjeta,
 };
 
 const RUTA: &str = "/preguntale";
@@ -95,6 +95,11 @@ fn etiqueta_derivacion(honguito: &str, derivada: bool) -> String {
 /// Línea que presenta al honguito antes del botón, porque no está en "Tu equipo".
 fn presentacion_derivacion(honguito: &str) -> String {
     format!("{honguito} es el honguito de investigación: busca fuera de Andina y cita cada fuente.")
+}
+
+/// Aviso que sale al pedirle la pregunta al honguito. No repite lo que ya dice el botón ni el nombre.
+fn aviso_derivacion() -> &'static str {
+    "Busca fuera de Andina y te responde con sus fuentes. Mientras, puedes preguntar otra cosa."
 }
 
 /// A quién se deriva lo que el cerebro no sabe.
@@ -292,15 +297,9 @@ fn SinRespuesta(honguito: String, derivada: RwSignal<bool>) -> impl IntoView {
     };
     let presentacion = presentacion_derivacion(&honguito);
     let aviso = move || {
-        derivada.get().then(|| {
-            view! {
-                <p class="tarjeta-plana texto-2">
-                    {format!(
-                        "{honguito} tiene tu pregunta. Es el honguito de investigación: busca fuera de Andina y cita cada fuente."
-                    )}
-                </p>
-            }
-        })
+        derivada
+            .get()
+            .then(|| view! { <p class="tarjeta-plana texto-2">{aviso_derivacion()}</p> })
     };
     view! {
         <Tarjeta>
@@ -310,14 +309,19 @@ fn SinRespuesta(honguito: String, derivada: RwSignal<bool>) -> impl IntoView {
                 <p class="texto-2">{presentacion.clone()}</p>
             </Show>
             <div class="fila-h">
-                <Boton
-                    texto=etiqueta
-                    variante=Variante::Primario
-                    deshabilitado=derivada
-                    al_hacer_clic=Callback::new(move |_| derivada.set(true))
-                />
+                // aria-disabled en vez del atributo que apaga el botón: apagarlo en pleno clic suelta el foco al body.
+                <button
+                    type="button"
+                    class="boton boton-primario"
+                    style=ALTO_TACTIL
+                    aria-disabled=move || derivada.get().then_some("true")
+                    on:click=move |_| derivada.set(true)
+                >
+                    {move || etiqueta.get()}
+                </button>
             </div>
-            <div role="status" aria-live="polite">{aviso}</div>
+            // El contenedor de la respuesta ya es una región viva: el aviso se anuncia solo, sin otra.
+            {aviso}
         </Tarjeta>
     }
 }
@@ -603,6 +607,47 @@ mod tests {
             etiqueta_derivacion("Morel", true),
             "Morel tiene tu pregunta"
         );
+    }
+
+    #[test]
+    fn el_aviso_de_derivar_no_repite_el_boton_ni_la_presentacion() {
+        let aviso = aviso_derivacion();
+        assert_eq!(
+            aviso,
+            "Busca fuera de Andina y te responde con sus fuentes. Mientras, puedes preguntar otra cosa."
+        );
+        assert!(!aviso.contains("tiene tu pregunta"));
+        assert!(!aviso.contains("Morel"));
+        assert!(!aviso.contains('\u{2014}'));
+    }
+
+    /// El código de `SinRespuesta`, sin las pruebas.
+    fn codigo_de_sin_respuesta() -> &'static str {
+        let fuente = include_str!("preguntale.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        let desde = sin_pruebas.find("fn SinRespuesta").unwrap_or_default();
+        let hasta = sin_pruebas[desde..]
+            .find("// ----")
+            .map_or(sin_pruebas.len(), |n| desde + n);
+        &sin_pruebas[desde..hasta]
+    }
+
+    #[test]
+    fn el_boton_de_derivar_no_se_apaga_con_disabled_para_no_perder_el_foco() {
+        let codigo = codigo_de_sin_respuesta();
+        assert!(codigo.contains("aria-disabled"), "falta aria-disabled");
+        assert!(!codigo.contains(" disabled=") && !codigo.contains("deshabilitado="));
+    }
+
+    #[test]
+    fn el_aviso_de_derivar_no_es_una_region_viva_dentro_de_otra() {
+        // El contenedor de la respuesta ya es aria-live: aquí no se anida otra region.
+        let codigo = codigo_de_sin_respuesta();
+        assert!(!codigo.contains("role=\"status\""), "role=status anidado");
+        assert!(!codigo.contains("aria-live"), "aria-live anidado");
+        let fuente = include_str!("preguntale.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(sin_pruebas.contains("class=\"pila\" aria-live=\"polite\""));
     }
 
     #[test]

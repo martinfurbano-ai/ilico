@@ -106,7 +106,7 @@ fn tono_factura(linea: &LineaFactura) -> (Tono, &'static str) {
 
 /// Qué se le ofrece a Sofía cuando Ventas no ve la cartera, según la regla de Finanzas a Ventas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SalidaCartera {
+pub(super) enum SalidaCartera {
     /// La regla está propuesta con un nivel que abre la cartera: se puede pedir el sí aquí mismo.
     PedirAqui,
     /// Martín rechazó la regla: pedirlo otra vez no cambia nada.
@@ -118,7 +118,7 @@ enum SalidaCartera {
 }
 
 /// Qué salida tiene la cartera cerrada. Mira la regla tal como está, sin suponer un sí.
-fn salida_de_cartera(reglas: &[ReglaCompartir]) -> SalidaCartera {
+pub(super) fn salida_de_cartera(reglas: &[ReglaCompartir]) -> SalidaCartera {
     let Some(regla) = regla_de_cartera(reglas) else {
         return SalidaCartera::Otro;
     };
@@ -165,18 +165,55 @@ fn texto_de_bloqueo(salida: SalidaCartera) -> TextoBloqueo {
     }
 }
 
-/// El pedido de la cartera, con el mismo texto que lo que Martín aprueba en Permisos: compartir la
-/// cartera por cliente con Ventas. Conserva el id, a quien decide y las fuentes del motor.
-fn pedido_claro_de_cartera(motor: &Accion, decision: &DecisionDescuento) -> Accion {
+/// El nivel que pide el pedido: el de la regla propuesta (resumen o completa). Si no hay regla, o
+/// su nivel es Nunca, se pide la cartera completa.
+fn nivel_del_pedido(reglas: &[ReglaCompartir]) -> Nivel {
+    regla_de_cartera(reglas)
+        .map(|r| r.nivel)
+        .filter(|n| *n != Nivel::Nunca)
+        .unwrap_or(Nivel::Completo)
+}
+
+/// Lo que se le pide compartir a Martín, con el artículo: depende del nivel de la regla.
+fn objeto_del_pedido(nivel: Nivel) -> &'static str {
+    match nivel {
+        Nivel::SoloResumen => "el resumen de la cartera",
+        Nivel::Completo | Nivel::Nunca => "la cartera por cliente",
+    }
+}
+
+/// El pedido de la cartera, con el mismo texto que lo que Martín aprueba en Permisos: compartir con
+/// Ventas lo que dice el nivel de la regla. Conserva el id, a quien decide y las fuentes del motor.
+fn pedido_claro_de_cartera(motor: &Accion, decision: &DecisionDescuento, nivel: Nivel) -> Accion {
+    let objeto = objeto_del_pedido(nivel);
     Accion {
-        asunto: "¿Compartimos la cartera por cliente con Ventas?".to_string(),
+        asunto: format!("¿Compartimos {objeto} con Ventas?"),
         cuerpo: format!(
-            "Martín, {} pide {} de descuento en su próximo pedido y Ventas no ve la cartera por cliente. ¿Nos das tu sí para compartirla con Ventas? Gracias, Sofía",
+            "Martín, {} pide {} de descuento en su próximo pedido y Ventas todavía no ve su cartera. ¿Nos das tu sí para compartir {objeto} con Ventas? Gracias, Sofía",
             decision.cliente.nombre,
             pct_texto(decision.pedido_pct)
         ),
         ..motor.clone()
     }
+}
+
+/// La condición que se lee en la recomendación. Si ya no se puede pedir la cartera (regla
+/// rechazada o nivel Nunca), la del motor ("que Martín confirme...") no tiene salida: se cambia por
+/// lo que sí hay que hacer. En los demás casos queda la del motor.
+fn condicion_visible(
+    condicion: Option<String>,
+    cartera_visible: bool,
+    salida: SalidaCartera,
+) -> Option<String> {
+    let condicion = condicion?;
+    if cartera_visible {
+        return Some(condicion);
+    }
+    Some(match salida {
+        SalidaCartera::Rechazada => "Que Martín comparta la cartera con Ventas.".to_string(),
+        SalidaCartera::EnNunca => "Cambia el nivel de la cartera en Permisos.".to_string(),
+        SalidaCartera::PedirAqui | SalidaCartera::Otro => condicion,
+    })
 }
 
 /// El pedido de sí a Martín (finanzas), escrito solo con los datos de la decisión.
@@ -221,12 +258,14 @@ fn acciones_de(
     decision: &DecisionDescuento,
     cartera_visible: bool,
     salida: SalidaCartera,
+    nivel_pedido: Nivel,
 ) -> (Option<Accion>, Option<Accion>) {
     let armar_pedido = decision.recomendado_pct > 0 && cartera_visible;
     match decision.borrador.clone() {
         // El pedido de la cartera solo se ofrece cuando Martín todavía puede decir que sí.
         Some(b) if b.tipo == TipoAccion::PedirAprobacion => (
-            (salida == SalidaCartera::PedirAqui).then(|| pedido_claro_de_cartera(&b, decision)),
+            (salida == SalidaCartera::PedirAqui)
+                .then(|| pedido_claro_de_cartera(&b, decision, nivel_pedido)),
             None,
         ),
         Some(b) => (armar_pedido.then(|| pedido_a_finanzas(decision)), Some(b)),
@@ -241,6 +280,39 @@ fn texto_boton_pedido(pedido: &Accion) -> String {
 }
 
 const TEXTO_BOTON_MENSAJE: &str = "Revisar el mensaje";
+const TEXTO_ATAJO_MENSAJE: &str = "Ir al mensaje";
+
+/// Texto del atajo del teléfono. Va distinto al botón de "Lo que sigue" para que no haya dos
+/// controles con el mismo nombre accesible.
+fn texto_atajo_pedido(pedido: &Accion) -> String {
+    let quien = pedido.requiere_si_de.as_deref().unwrap_or("quien decide");
+    format!("Ir al pedido a {quien}")
+}
+
+/// El pedido resuelve la tarea de la pantalla, así que es el botón principal con o sin cartera. El
+/// mensaje solo lo es cuando no hay pedido antes.
+fn paso_es_principal(es_pedido: bool, hay_pedido: bool) -> bool {
+    es_pedido || !hay_pedido
+}
+
+/// Los ids de las acciones de "Lo que sigue", con o sin cartera: a ellas se les sigue el foco.
+fn ids_vigilados(pedido: Option<&Accion>, mensaje: Option<&Accion>) -> Vec<String> {
+    [pedido, mensaje]
+        .into_iter()
+        .flatten()
+        .map(|a| a.id.clone())
+        .collect()
+}
+
+/// A dónde va el foco cuando alguna acción deja de estar pendiente (se mandó o se descartó): al
+/// título de "Lo que sigue", porque el botón que lo tenía se desmonta. Deshacer no lo mueve.
+fn foco_tras_revision(antes: &[Revision], ahora: &[Revision]) -> Option<&'static str> {
+    antes
+        .iter()
+        .zip(ahora)
+        .any(|(a, b)| debe_mover_foco(*a == Revision::Pendiente, *b == Revision::Pendiente))
+        .then_some(ID_LO_QUE_SIGUE)
+}
 
 /// El primer paso de "Lo que sigue" con el texto de su botón: el pedido de sí si hay, si no el
 /// mensaje. En teléfono ese botón se repite bajo la recomendación, porque con la cartera abierta
@@ -255,8 +327,8 @@ fn primer_paso(
         return None;
     }
     match (pedido, mensaje) {
-        (Some(p), _) => Some((p.clone(), texto_boton_pedido(p))),
-        (None, Some(m)) => Some((m.clone(), TEXTO_BOTON_MENSAJE.to_string())),
+        (Some(p), _) => Some((p.clone(), texto_atajo_pedido(p))),
+        (None, Some(m)) => Some((m.clone(), TEXTO_ATAJO_MENSAJE.to_string())),
         (None, None) => None,
     }
 }
@@ -622,10 +694,12 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
     let comite: Vec<Decision> = estado
         .corpus
         .with_value(|c| decisiones_de_precio(&c.decisiones));
-    let (pedido, mensaje) = acciones_de(&decision, visible, salida);
+    let nivel_pedido = estado.reglas.with_untracked(|r| nivel_del_pedido(r));
+    let (pedido, mensaje) = acciones_de(&decision, visible, salida, nivel_pedido);
     let pedido = pedido.map(|a| legible(estado, a));
     let hay_pedido = pedido.is_some();
     let atajo = primer_paso(pedido.as_ref(), mensaje.as_ref(), visible);
+    let vigilados = ids_vigilados(pedido.as_ref(), mensaje.as_ref());
     let paso_pedido = pedido.map(|a| {
         let quien = a
             .requiere_si_de
@@ -638,7 +712,7 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
                 detalle=format!("Para {quien}. Hasta que responda, no se le ofrece nada a {nombre}.")
                 boton=texto_boton_pedido(&a)
                 accion=a
-                principal=visible
+                principal=paso_es_principal(true, true)
             />
         }
     });
@@ -658,7 +732,7 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
                 detalle=detalle
                 boton=TEXTO_BOTON_MENSAJE.to_string()
                 accion=a
-                principal=visible && !hay_pedido
+                principal=paso_es_principal(false, hay_pedido)
             />
         }
     });
@@ -673,12 +747,13 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
                     .then(|| {
                         view! { <CarteraBloqueada nombre=nombre.clone() pedido_id=id_pedido_cartera.clone() /> }
                     })}
-                <Veredicto decision=decision.clone() cartera_visible=visible />
+                <Veredicto decision=decision.clone() cartera_visible=visible salida=salida />
                 {atajo.map(|(accion, texto)| view! { <AtajoPaso accion=accion texto=texto /> })}
                 {hay_pasos
                     .then(|| {
                         view! {
                             <section class="tarjeta subir" aria-labelledby=ID_LO_QUE_SIGUE>
+                                <FocoLoQueSigue ids=vigilados />
                                 <h2 class="titulo-m" id=ID_LO_QUE_SIGUE tabindex="-1" style="outline: none">"Lo que sigue"</h2>
                                 {paso_pedido} {separador.then(|| view! { <hr class="separador" /> })}
                                 {paso_mensaje}
@@ -706,8 +781,12 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
 
 /// La recomendación: lo que pide, lo que se recomienda, la condición y las razones.
 #[component]
-fn Veredicto(decision: DecisionDescuento, cartera_visible: bool) -> impl IntoView {
-    let condicion = decision.condicion.map(|c| {
+fn Veredicto(
+    decision: DecisionDescuento,
+    cartera_visible: bool,
+    salida: SalidaCartera,
+) -> impl IntoView {
+    let condicion = condicion_visible(decision.condicion, cartera_visible, salida).map(|c| {
         view! {
             <div class="tarjeta-plana pila">
                 <span class="etiqueta">"Condición"</span>
@@ -750,6 +829,10 @@ fn debe_mover_foco(antes_pendiente: bool, ahora_pendiente: bool) -> bool {
     antes_pendiente && !ahora_pendiente
 }
 
+/// Espera antes de mover el foco: la hoja de aprobación ya se cerró y devolvió el foco a su botón
+/// (que se desmontó), así que este movimiento es el último y es el que se queda.
+const ESPERA_FOCO: Duration = Duration::from_millis(60);
+
 /// Lleva el foco a un título (con tabindex="-1") y lo trae a la vista, cuando la vista ya se pintó.
 /// Sirve en teléfono y en computadora: si el título no existe, no hace nada.
 fn enfocar_titulo(id: &'static str) {
@@ -764,8 +847,32 @@ fn enfocar_titulo(id: &'static str) {
             let _ = titulo.focus();
             titulo.scroll_into_view();
         },
-        Duration::ZERO,
+        ESPERA_FOCO,
     );
+}
+
+/// Cuando una acción de "Lo que sigue" se manda o se descarta, el botón que tenía el foco se
+/// desmonta: el foco pasa al título del bloque. Vive aquí y no en el atajo del teléfono, porque el
+/// atajo no se monta con la cartera cerrada y el foco caía en BODY. No pinta nada.
+#[component]
+fn FocoLoQueSigue(ids: Vec<String>) -> impl IntoView {
+    let estado = EstadoApp::usar();
+    Effect::new(move |previo: Option<Vec<Revision>>| {
+        let ahora: Vec<Revision> = estado.acciones_aprobadas.with(|ap| {
+            estado.acciones_descartadas.with(|de| {
+                ids.iter()
+                    .map(|id| revision_de(ap, de, id))
+                    .collect::<Vec<_>>()
+            })
+        });
+        if let Some(destino) = previo
+            .as_deref()
+            .and_then(|antes| foco_tras_revision(antes, &ahora))
+        {
+            enfocar_titulo(destino);
+        }
+        ahora
+    });
 }
 
 /// El botón del primer paso, repetido bajo la recomendación solo en teléfono y mientras la acción
@@ -780,15 +887,6 @@ fn AtajoPaso(accion: Accion, texto: String) -> impl IntoView {
             &estado.acciones_descartadas.get(),
             &id,
         ) == Revision::Pendiente
-    });
-    // Al aprobar o descartar (desde el panel o desde el botón de "Lo que sigue"), el botón que tenía
-    // el foco desaparece: el foco pasa al título de "Lo que sigue", también en computadora.
-    Effect::new(move |previo: Option<bool>| {
-        let ahora = pendiente.get();
-        if debe_mover_foco(previo.unwrap_or(ahora), ahora) {
-            enfocar_titulo(ID_LO_QUE_SIGUE);
-        }
-        ahora
     });
     view! {
         <div class="solo-telefono">
@@ -1221,7 +1319,7 @@ mod pruebas {
             borrador: Some(borrador(TipoAccion::BorradorWhatsApp, "w1")),
             ..decision()
         };
-        let (pedido, mensaje) = acciones_de(&d, true, SalidaCartera::PedirAqui);
+        let (pedido, mensaje) = acciones_de(&d, true, SalidaCartera::PedirAqui, Nivel::Completo);
         assert_eq!(pedido.expect("pedido").id, "descuento-cafe-altura-finanzas");
         assert_eq!(mensaje.expect("mensaje").id, "w1");
     }
@@ -1237,12 +1335,15 @@ mod pruebas {
         // Con pedido y mensaje, el primer paso es el pedido a quien decide.
         let (accion, texto) = primer_paso(Some(&pedido), Some(&mensaje), true).expect("hay paso");
         assert_eq!(accion.id, "p1");
-        assert_eq!(texto, "Revisar el pedido a Martín Rey");
+        assert_eq!(texto, "Ir al pedido a Martín Rey");
+        // El nombre accesible del atajo no puede coincidir con el del botón de "Lo que sigue".
+        assert_ne!(texto, texto_boton_pedido(&pedido));
 
         // Sin pedido (la cartera esta cerrada), el primer paso es el mensaje.
         let (accion, texto) = primer_paso(None, Some(&mensaje), true).expect("hay paso");
         assert_eq!(accion.id, "w1");
-        assert_eq!(texto, "Revisar el mensaje");
+        assert_eq!(texto, "Ir al mensaje");
+        assert_ne!(texto, TEXTO_BOTON_MENSAJE);
 
         assert!(primer_paso(None, None, true).is_none());
     }
@@ -1279,7 +1380,7 @@ mod pruebas {
             borrador: Some(borrador(TipoAccion::PedirAprobacion, "p1")),
             ..decision()
         };
-        let (pedido, mensaje) = acciones_de(&d, false, SalidaCartera::PedirAqui);
+        let (pedido, mensaje) = acciones_de(&d, false, SalidaCartera::PedirAqui, Nivel::Completo);
         assert_eq!(pedido.expect("pedido").id, "p1");
         assert!(mensaje.is_none());
     }
@@ -1292,7 +1393,7 @@ mod pruebas {
             ..decision()
         };
         assert_eq!(
-            acciones_de(&d, true, SalidaCartera::PedirAqui),
+            acciones_de(&d, true, SalidaCartera::PedirAqui, Nivel::Completo),
             (None, None)
         );
         let sin_cartera = DecisionDescuento {
@@ -1300,7 +1401,12 @@ mod pruebas {
             ..decision()
         };
         assert_eq!(
-            acciones_de(&sin_cartera, false, SalidaCartera::PedirAqui),
+            acciones_de(
+                &sin_cartera,
+                false,
+                SalidaCartera::PedirAqui,
+                Nivel::Completo
+            ),
             (None, None)
         );
     }
@@ -1457,7 +1563,12 @@ mod pruebas {
             PasoEspera::Nada,
             "ya no hay nada que esperar"
         );
-        let (pedido, _) = acciones_de(&despues, true, salida_de_cartera(&fin.reglas));
+        let (pedido, _) = acciones_de(
+            &despues,
+            true,
+            salida_de_cartera(&fin.reglas),
+            Nivel::Completo,
+        );
         assert_eq!(
             pedido.expect("pedido nuevo").id,
             "descuento-cafe-altura-finanzas"
@@ -1562,7 +1673,10 @@ mod pruebas {
                 "el motor sigue pidiendo la cartera, la pantalla es la que no lo ofrece"
             );
             assert_eq!(pedido_de_cartera(&d, Nivel::Nunca, salida), None);
-            assert_eq!(acciones_de(&d, false, salida), (None, None));
+            assert_eq!(
+                acciones_de(&d, false, salida, Nivel::Completo),
+                (None, None)
+            );
         }
     }
 
@@ -1576,7 +1690,7 @@ mod pruebas {
             Some("acc-pedir-cartera-cafe-altura")
         );
         let original = d.borrador.clone().expect("borrador del motor");
-        let (pedido, mensaje) = acciones_de(&d, false, salida);
+        let (pedido, mensaje) = acciones_de(&d, false, salida, Nivel::Completo);
         let pedido = pedido.expect("se ofrece el pedido");
         assert!(mensaje.is_none());
         assert_eq!(
@@ -1679,5 +1793,138 @@ mod pruebas {
             n(Nivel::Nunca, Nivel::SoloResumen),
             TrasNivel::LlegoElSi(_)
         ));
+    }
+
+    #[test]
+    fn el_pedido_sin_cartera_tambien_se_vigila_para_mover_el_foco() {
+        // Sin cartera no hay atajo (primer_paso es None), pero el pedido sigue en "Lo que sigue".
+        let reglas = reglas_propuestas();
+        let d = decision_con(&reglas);
+        let (pedido, mensaje) = acciones_de(&d, false, salida_de_cartera(&reglas), Nivel::Completo);
+        assert!(primer_paso(pedido.as_ref(), mensaje.as_ref(), false).is_none());
+        assert_eq!(
+            ids_vigilados(pedido.as_ref(), mensaje.as_ref()),
+            vec!["acc-pedir-cartera-cafe-altura".to_string()]
+        );
+        let ambos = ids_vigilados(
+            pedido.as_ref(),
+            Some(&borrador(TipoAccion::BorradorWhatsApp, "w1")),
+        );
+        assert_eq!(ambos.len(), 2);
+        assert!(ids_vigilados(None, None).is_empty());
+    }
+
+    #[test]
+    fn el_foco_vuelve_a_lo_que_sigue_al_mandar_o_descartar_con_o_sin_cartera() {
+        use Revision::{Aprobada, Descartada, Pendiente};
+        // Mandar y descartar llevan el foco al mismo título, haya o no atajo.
+        assert_eq!(
+            foco_tras_revision(&[Pendiente], &[Aprobada]),
+            Some(ID_LO_QUE_SIGUE)
+        );
+        assert_eq!(
+            foco_tras_revision(&[Pendiente], &[Descartada]),
+            Some(ID_LO_QUE_SIGUE)
+        );
+        assert_eq!(
+            foco_tras_revision(&[Aprobada, Pendiente], &[Aprobada, Descartada]),
+            Some(ID_LO_QUE_SIGUE)
+        );
+        // Sin cambio, o al deshacer, el foco no se toca.
+        assert_eq!(foco_tras_revision(&[Pendiente], &[Pendiente]), None);
+        assert_eq!(foco_tras_revision(&[Descartada], &[Pendiente]), None);
+        assert_eq!(foco_tras_revision(&[Aprobada], &[Aprobada]), None);
+        assert_eq!(foco_tras_revision(&[], &[]), None);
+    }
+
+    #[test]
+    fn el_foco_de_lo_que_sigue_no_depende_del_atajo() {
+        let fuente = include_str!("descuento.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        let atajo = sin_pruebas
+            .split("fn AtajoPaso")
+            .nth(1)
+            .and_then(|s| s.split("#[component]").next())
+            .unwrap_or_default();
+        assert!(!atajo.is_empty());
+        assert!(
+            !atajo.contains("enfocar_titulo"),
+            "el atajo no se monta sin cartera: el foco no puede vivir ahí"
+        );
+        assert!(
+            sin_pruebas.contains("<FocoLoQueSigue"),
+            "el foco vive en un componente que siempre se monta con el bloque Lo que sigue"
+        );
+    }
+
+    #[test]
+    fn el_pedido_es_el_boton_principal_con_o_sin_cartera() {
+        // El pedido resuelve la tarea: es primario aunque la cartera esté cerrada.
+        assert!(paso_es_principal(true, true));
+        assert!(paso_es_principal(true, false));
+        // El mensaje solo es principal cuando no hay pedido antes.
+        assert!(paso_es_principal(false, false));
+        assert!(!paso_es_principal(false, true));
+    }
+
+    #[test]
+    fn la_condicion_sigue_a_la_salida_de_la_cartera() {
+        let motor =
+            Some("Que Martín confirme en finanzas que Café Altura está al día.".to_string());
+        let c = |visible, salida| condicion_visible(motor.clone(), visible, salida);
+        assert_eq!(
+            c(false, SalidaCartera::Rechazada).as_deref(),
+            Some("Que Martín comparta la cartera con Ventas.")
+        );
+        assert_eq!(
+            c(false, SalidaCartera::EnNunca).as_deref(),
+            Some("Cambia el nivel de la cartera en Permisos.")
+        );
+        // Mientras se puede pedir el sí, o con la cartera abierta, queda la del motor.
+        assert_eq!(c(false, SalidaCartera::PedirAqui), motor);
+        assert_eq!(c(true, SalidaCartera::Otro), motor);
+        // Sin condición no se inventa ninguna.
+        assert_eq!(
+            condicion_visible(None, false, SalidaCartera::Rechazada),
+            None
+        );
+        for s in [SalidaCartera::Rechazada, SalidaCartera::EnNunca] {
+            let t = c(false, s).unwrap_or_default();
+            assert!(!t.contains("al día") && !t.contains('\u{2014}'));
+        }
+    }
+
+    #[test]
+    fn el_pedido_nombra_el_nivel_que_se_pide() {
+        let reglas = reglas_propuestas();
+        let d = decision_con(&reglas);
+        let salida = salida_de_cartera(&reglas);
+        let pide = |nivel| acciones_de(&d, false, salida, nivel).0.expect("pedido");
+        let resumen = pide(Nivel::SoloResumen);
+        assert_eq!(
+            resumen.asunto,
+            "¿Compartimos el resumen de la cartera con Ventas?"
+        );
+        assert!(resumen.cuerpo.contains("el resumen de la cartera"));
+        assert!(!resumen.cuerpo.contains("cartera por cliente"));
+        let completo = pide(Nivel::Completo);
+        assert_eq!(
+            completo.asunto,
+            "¿Compartimos la cartera por cliente con Ventas?"
+        );
+        assert!(completo.cuerpo.contains("la cartera por cliente"));
+        for a in [&resumen, &completo] {
+            assert!(!a.cuerpo.contains('\u{2014}'));
+            assert_eq!(a.id, "acc-pedir-cartera-cafe-altura");
+        }
+    }
+
+    #[test]
+    fn el_nivel_del_pedido_es_el_de_la_regla_propuesta() {
+        let con = |n| nivel_del_pedido(&regla_de_cartera_con(EstadoRegla::Propuesta, n));
+        assert_eq!(con(Nivel::SoloResumen), Nivel::SoloResumen);
+        assert_eq!(con(Nivel::Completo), Nivel::Completo);
+        assert_eq!(nivel_del_pedido(&reglas_propuestas()), Nivel::Completo);
+        assert_eq!(nivel_del_pedido(&[]), Nivel::Completo);
     }
 }

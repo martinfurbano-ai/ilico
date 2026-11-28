@@ -7,7 +7,7 @@ use memoria::fecha::HOY;
 use memoria::model::ArchivoCerebro;
 
 use super::fuentes_efectivas;
-use super::markdown::{Bloque, Lectura, Trozo, leer};
+use super::markdown::{Bloque, Lectura, Trozo, lectura_en_espanol, leer};
 use crate::estado::{EstadoApp, RespuestaEntrevista};
 
 /// El primero que se abre solo: el que Claude carga al empezar cada sesión.
@@ -29,6 +29,30 @@ fn id_panel(ruta: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     format!("archivo-{limpio}")
+}
+
+/// El nombre que ve una persona de ventas. La ruta del archivo queda aparte, como detalle técnico.
+fn nombre_legible(ruta: &str) -> String {
+    match ruta {
+        "CLAUDE.md" => return "Memoria de ventas".to_string(),
+        "Home/About Me.md" => return "Tu perfil".to_string(),
+        _ => {}
+    }
+    let (carpeta, archivo) = ruta.rsplit_once('/').unwrap_or(("", ruta));
+    let base = archivo.strip_suffix(".md").unwrap_or(archivo);
+    match carpeta {
+        "CRM" => format!("Ficha de {base}"),
+        "Decisiones" => format!("Decisión: {}", sin_fecha_inicial(base)),
+        _ => base.to_string(),
+    }
+}
+
+/// "2026-11-28 Descuento Café Altura" pasa a "Descuento Café Altura".
+fn sin_fecha_inicial(nombre: &str) -> &str {
+    match nombre.split_once(' ') {
+        Some((fecha, resto)) if fecha.len() == 10 && fecha.matches('-').count() == 2 => resto,
+        _ => nombre,
+    }
 }
 
 fn texto_boton(abierto: bool) -> &'static str {
@@ -105,6 +129,8 @@ fn FilaArchivo(
         }
     };
     let id = id_panel(&ruta);
+    let nombre = nombre_legible(&ruta);
+    let nombre_boton = nombre.clone();
     let para_que = {
         let actual = actual.clone();
         move || actual().map(|a| a.para_que).unwrap_or_default()
@@ -113,15 +139,16 @@ fn FilaArchivo(
         <div role="listitem">
             <div class="fila">
                 <div class="fila-cuerpo">
-                    <span class="fila-titulo mono" style="overflow-wrap: anywhere">{ruta.clone()}</span>
+                    <span class="fila-titulo">{nombre.clone()}</span>
                     <span class="fila-sub">{para_que}</span>
+                    <span class="fila-sub mono" style="overflow-wrap: anywhere">{ruta.clone()}</span>
                 </div>
                 <button
                     type="button"
                     class="boton boton-secundario"
                     aria-expanded=move || esta_abierto.get().to_string()
                     aria-controls=id.clone()
-                    aria-label=move || format!("{} {}", texto_boton(esta_abierto.get()), ruta.clone())
+                    aria-label=move || format!("{} {}", texto_boton(esta_abierto.get()), nombre_boton)
                     on:click=alternar
                 >
                     {move || texto_boton(esta_abierto.get())}
@@ -143,9 +170,9 @@ fn FilaArchivo(
 #[component]
 fn Visor(archivo: ArchivoCerebro) -> impl IntoView {
     let crudo = RwSignal::new(false);
-    let lectura = leer(&archivo.contenido);
+    let lectura = lectura_en_espanol(&leer(&archivo.contenido));
     let contenido = archivo.contenido.clone();
-    let nombre = format!("Contenido de {}", archivo.ruta);
+    let nombre = format!("Contenido de {}", nombre_legible(&archivo.ruta));
     let modo = move |texto: &'static str, es_crudo: bool| {
         view! {
             <button
@@ -327,6 +354,76 @@ mod pruebas {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), rutas.len());
+    }
+
+    #[test]
+    fn cada_archivo_tiene_un_nombre_en_espanol_simple() {
+        assert_eq!(nombre_legible("CLAUDE.md"), "Memoria de ventas");
+        assert_eq!(nombre_legible("Home/About Me.md"), "Tu perfil");
+        assert_eq!(nombre_legible("CRM/Martín.md"), "Ficha de Martín");
+        assert_eq!(
+            nombre_legible("Mapa/Dónde vive cada cosa.md"),
+            "Dónde vive cada cosa"
+        );
+        assert_eq!(
+            nombre_legible("Decisiones/2026-11-28 Descuento Café Altura.md"),
+            "Decisión: Descuento Café Altura"
+        );
+        // Una ruta que no conocemos se muestra sin carpeta ni extensión.
+        assert_eq!(nombre_legible("Otros/Notas sueltas.md"), "Notas sueltas");
+    }
+
+    #[test]
+    fn ningun_nombre_ni_titulo_de_los_archivos_reales_sale_en_ingles() {
+        use memoria::corpus::andina;
+        use memoria::model::Fuente;
+        let fuentes = [
+            Fuente::Gmail,
+            Fuente::WhatsApp,
+            Fuente::Drive,
+            Fuente::Calendar,
+            Fuente::Slack,
+            Fuente::Reunion,
+        ];
+        let todos = archivos_onboarding(&andina(), &[], &fuentes, &[], HOY);
+        assert!(!todos.is_empty());
+        let ingles = [
+            "Memory",
+            "About Me",
+            "(Me)",
+            "(Current Focus)",
+            "(People)",
+            "(Tools I Use)",
+            "(Key Terms)",
+            "(Vault Map)",
+            "(Rules)",
+            "(Identity)",
+            "(Work)",
+            "(Relationships)",
+            "(Boundaries)",
+            "(Notes)",
+        ];
+        for a in &todos {
+            let nombre = nombre_legible(&a.ruta);
+            assert!(!nombre.ends_with(".md"), "{nombre}");
+            assert!(!nombre.contains("About Me"), "{nombre}");
+            for b in lectura_en_espanol(&leer(&a.contenido)).bloques {
+                if let Bloque::Titulo { texto, .. } = b {
+                    let plano: String = texto
+                        .iter()
+                        .map(|t| match t {
+                            Trozo::Texto(s)
+                            | Trozo::Negrita(s)
+                            | Trozo::Cursiva(s)
+                            | Trozo::Enlace(s) => s.as_str(),
+                        })
+                        .collect();
+                    for e in ingles {
+                        assert!(!plano.contains(e), "{} muestra \"{plano}\"", a.ruta);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
