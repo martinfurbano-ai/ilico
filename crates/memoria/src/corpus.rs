@@ -116,7 +116,7 @@ fn clientes() -> Vec<Cliente> {
             ),
             Fuente::WhatsApp,
             Etapa::Ganado,
-            18_400_000,
+            12_600_000,
             d(11, 20),
             false,
         ),
@@ -811,7 +811,7 @@ mod tests {
             ("mercado-el-sol", 31_000_000),
             ("trigo-fino", 9_500_000),
             ("la-ceiba", 6_800_000),
-            ("cafe-altura", 18_400_000),
+            ("cafe-altura", 12_600_000),
         ] {
             assert!(valores.contains(&par), "{par:?}");
         }

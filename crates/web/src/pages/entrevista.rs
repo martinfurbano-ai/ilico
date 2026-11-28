@@ -9,8 +9,11 @@ use leptos::{ev, html, prelude::*};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use memoria::model::{Cita, Corpus, Fuente, Persona, Tono};
+use wasm_bindgen::JsCast;
+use web_sys::{ScrollBehavior, ScrollIntoViewOptions, ScrollLogicalPosition};
 
 use super::MapaVivo;
+use super::mapa::movimiento_reducido;
 use crate::components::{
     AppShell, Avatar, Boton, ChipFuente, DeDondeSalio, Encabezado, Estado, Fila, Pensando, Tarjeta,
     Variante,
@@ -39,6 +42,40 @@ pub(super) const FUENTES_DE_LAURA: [Fuente; 6] = [
     Fuente::Calendar,
     Fuente::Reunion,
 ];
+
+/// Suave, salvo que la persona pida menos movimiento.
+fn comportamiento_scroll(reducido: bool) -> ScrollBehavior {
+    if reducido {
+        ScrollBehavior::Auto
+    } else {
+        ScrollBehavior::Smooth
+    }
+}
+
+/// Foco sin que el navegador salte: el desplazamiento lo hace `centrar_en_pantalla`.
+fn enfocar_sin_saltar(el: &web_sys::HtmlElement) {
+    let opciones = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&opciones, &"preventScroll".into(), &true.into());
+    let funcion = js_sys::Reflect::get(el, &"focus".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    match funcion {
+        Some(f) => {
+            let _ = f.call1(el, &opciones);
+        }
+        None => {
+            let _ = el.focus();
+        }
+    }
+}
+
+/// Lleva la tarjeta al centro de la pantalla para que la fila de botones no quede bajo la barra.
+fn centrar_en_pantalla(el: &web_sys::Element) {
+    let opciones = ScrollIntoViewOptions::new();
+    opciones.set_behavior(comportamiento_scroll(movimiento_reducido()));
+    opciones.set_block(ScrollLogicalPosition::Center);
+    el.scroll_into_view_with_scroll_into_view_options(&opciones);
+}
 
 /// Baja la inicial salvo en siglas ("CRM") para insertar un texto dentro de una frase.
 fn bajar_inicial(t: &str) -> String {
@@ -706,6 +743,12 @@ mod tests {
     }
 
     #[test]
+    fn el_desplazamiento_es_suave_salvo_con_movimiento_reducido() {
+        assert_eq!(comportamiento_scroll(false), ScrollBehavior::Smooth);
+        assert_eq!(comportamiento_scroll(true), ScrollBehavior::Auto);
+    }
+
+    #[test]
     fn la_cita_de_zoom_dice_que_la_conecto_sofia_y_no_laura() {
         assert!(
             cita_de_fuente(Fuente::Zoom)
@@ -1160,6 +1203,7 @@ pub fn Entrevista() -> impl IntoView {
     let historial = RwSignal::new(Vec::<(&'static str, String)>::new());
     let foco = RwSignal::new(0u32);
     let titulo_ref = NodeRef::<html::H2>::new();
+    let tarjeta_ref = NodeRef::<html::Div>::new();
     let espera = StoredValue::new(None::<TimeoutHandle>);
     on_cleanup(move || {
         if let Some(Some(h)) = espera.try_get_value() {
@@ -1167,7 +1211,8 @@ pub fn Entrevista() -> impl IntoView {
         }
     });
 
-    // Al cambiar de pregunta el foco va al título nuevo (lector de pantalla y teclado).
+    // Al cambiar de pregunta el foco va al título nuevo (lector de pantalla y teclado) y la
+    // tarjeta se centra en pantalla.
     Effect::new(move |_| {
         if foco.get() == 0 {
             return;
@@ -1176,7 +1221,10 @@ pub fn Entrevista() -> impl IntoView {
         set_timeout(
             move || {
                 if let Some(Some(titulo)) = titulo_ref.try_get_untracked() {
-                    let _ = titulo.focus();
+                    enfocar_sin_saltar(&titulo);
+                }
+                if let Some(Some(tarjeta)) = tarjeta_ref.try_get_untracked() {
+                    centrar_en_pantalla(&tarjeta);
                 }
             },
             Duration::ZERO,
@@ -1298,10 +1346,20 @@ pub fn Entrevista() -> impl IntoView {
                         }
                         let indice = paso.get();
                         if indice >= TOTAL_PREGUNTAS {
-                            return tarjeta_final(estado, reiniciar, titulo_ref).into_any();
+                            return view! {
+                                <div class="entrevista-pregunta" node_ref=tarjeta_ref>
+                                    {tarjeta_final(estado, reiniciar, titulo_ref)}
+                                </div>
+                            }
+                            .into_any();
                         }
                         let p = pregunta(indice, &gente);
-                        tarjeta_pregunta(p, estado, seleccion, libre, enviar, titulo_ref).into_any()
+                        view! {
+                            <div class="entrevista-pregunta" node_ref=tarjeta_ref>
+                                {tarjeta_pregunta(p, estado, seleccion, libre, enviar, titulo_ref)}
+                            </div>
+                        }
+                        .into_any()
                     }}
                 </div>
                 {columna_mapa(estado, historial)}

@@ -12,11 +12,8 @@ use std::time::Duration;
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 use memoria::fecha::HOY;
-use memoria::model::{
-    Accion, Area, Cliente, Corpus, Fuente, Hallazgo, Nivel, ReglaCompartir, TipoAccion, Tono,
-};
+use memoria::model::{Accion, Cliente, Corpus, Fuente, Hallazgo, TipoAccion, Tono};
 use memoria::motor::{hallazgos_primer_dia, mapa};
-use memoria::permisos::nivel_para;
 
 use crate::components::{
     AppShell, Boton, DeDondeSalio, Encabezado, Estado, Fila, PanelAprobacion, Pensando, Tarjeta,
@@ -156,19 +153,6 @@ fn texto_resultado(a: &Accion) -> String {
     }
 }
 
-/// ¿El hallazgo se apoya en la cartera de Finanzas (por sus fuentes)?
-fn usa_cartera(h: &Hallazgo) -> bool {
-    h.fuentes.iter().any(|f| {
-        let lugar = f.ubicacion.to_lowercase();
-        lugar.contains("finanzas") || lugar.contains("cartera")
-    })
-}
-
-/// Si la cartera todavía no se comparte con Ventas, un hallazgo que la usa no se muestra.
-fn hallazgo_bloqueado(h: &Hallazgo, reglas: &[ReglaCompartir]) -> bool {
-    usa_cartera(h) && nivel_para(reglas, Area::Finanzas, Area::Ventas, "cartera") == Nivel::Nunca
-}
-
 /// Casa Verde si existe, si no el primer cliente: a quién apunta "Preparar una visita".
 fn id_visita(clientes: &[Cliente]) -> String {
     clientes
@@ -195,7 +179,12 @@ pub fn PrimerDia() -> impl IntoView {
         Duration::from_millis(ESPERA_CELIA_MS),
     );
     let abierta = RwSignal::new(None::<Accion>);
-    let hallazgos = Memo::new(move |_| estado.corpus.with_value(|c| hallazgos_primer_dia(c, HOY)));
+    // El motor lee las reglas: si Martín aprueba la cartera en Permisos, los hallazgos cambian.
+    let hallazgos = Memo::new(move |_| {
+        estado
+            .corpus
+            .with_value(|c| estado.reglas.with(|r| hallazgos_primer_dia(c, HOY, r)))
+    });
     let cifras = estado.corpus.with_value(resumen_cerebro);
     let conectadas = Memo::new(move |_| estado.fuentes_conectadas.with(|f| fuentes_efectivas(f)));
     let visita = estado.corpus.with_value(|c| id_visita(&c.clientes));
@@ -272,6 +261,20 @@ pub fn PrimerDia() -> impl IntoView {
                 }}
             </section>
 
+            <Tarjeta>
+                <h2 class="titulo-m">"Tu cerebro de ventas está listo"</h2>
+                <p class="texto-2">
+                    "Celia seguirá leyendo y te avisará. En Inicio está todo lo que espera tu sí."
+                </p>
+                <div>
+                    <Boton
+                        texto="Ir a Inicio".to_string()
+                        variante=Variante::Primario
+                        al_hacer_clic=al_home
+                    />
+                </div>
+            </Tarjeta>
+
             <SeccionArchivos />
 
             <section class="pila" aria-labelledby="titulo-diario">
@@ -328,19 +331,6 @@ pub fn PrimerDia() -> impl IntoView {
                 </div>
             </section>
 
-            <Tarjeta>
-                <h2 class="titulo-m">"Tu cerebro de ventas está listo"</h2>
-                <p class="texto-2">
-                    "Celia seguirá leyendo y te avisará. En tu Home está todo lo que espera tu sí."
-                </p>
-                <div>
-                    <Boton
-                        texto="Ir a tu Home".to_string()
-                        variante=Variante::Primario
-                        al_hacer_clic=al_home
-                    />
-                </div>
-            </Tarjeta>
 
             {move || {
                 abierta
@@ -380,54 +370,10 @@ fn BotonVer(
 }
 
 /// Un hallazgo de Celia: qué pasa, por qué lo sabe y el borrador que Truffle dejó listo.
+/// Lo que dice ya llega filtrado por las reglas de permisos: lo hace el motor.
 #[component]
 fn TarjetaHallazgo(h: Hallazgo, abrir: Callback<Accion>) -> impl IntoView {
-    let estado = EstadoApp::usar();
-    let bloqueado = {
-        let h = h.clone();
-        Memo::new(move |_| estado.reglas.with(|r| hallazgo_bloqueado(&h, r)))
-    };
-    let cliente = h
-        .cliente_id
-        .as_ref()
-        .and_then(|id| {
-            estado.corpus.with_value(|c| {
-                c.clientes
-                    .iter()
-                    .find(|x| &x.id == id)
-                    .map(|x| x.nombre.clone())
-            })
-        })
-        .unwrap_or_else(|| "Un cliente".to_string());
-    let dueno_cartera = estado.corpus.with_value(|c| {
-        estado.reglas.with_untracked(|r| {
-            r.iter()
-                .find(|x| x.dato.to_lowercase().contains("cartera"))
-                .map(|x| super::permisos::nombre_dueno(&c.personas, &x.dueno_id))
-        })
-    });
-    let dueno_cartera = dueno_cartera.unwrap_or_else(|| "Finanzas".to_string());
-
-    view! {
-        <article class="tarjeta subir">
-            {move || {
-                if bloqueado.get() {
-                    return view! {
-                        <Estado texto=format!("Espera el sí de {dueno_cartera}") tono=Tono::Atencion />
-                        <h3 class="titulo-m">{format!("{cliente}: hay un hallazgo que usa la cartera")}</h3>
-                        <p class="texto-2">
-                            "Ese hallazgo usa la cartera de Finanzas y todavía no la ves. Se muestra cuando se apruebe en Permisos."
-                        </p>
-                        <div>
-                            <a class="boton boton-secundario" href=RUTA_PERMISOS>"Ir a Permisos"</a>
-                        </div>
-                    }
-                    .into_any();
-                }
-                vista_hallazgo(h.clone(), abrir).into_any()
-            }}
-        </article>
-    }
+    view! { <article class="tarjeta subir">{vista_hallazgo(h, abrir)}</article> }
 }
 
 fn vista_hallazgo(h: Hallazgo, abrir: Callback<Accion>) -> impl IntoView {
@@ -602,32 +548,19 @@ mod pruebas {
     }
 
     #[test]
-    fn el_hallazgo_de_cartera_espera_el_si_de_finanzas() {
-        let con_cartera = hallazgo(&[
-            "WhatsApp de Martín Rey",
-            "Drive > Finanzas > Hoja de cartera",
-        ]);
-        let sin_cartera = hallazgo(&["Correo de Paula, 18 de noviembre"]);
-        assert!(usa_cartera(&con_cartera));
-        assert!(!usa_cartera(&sin_cartera));
-        let propuestas = reglas_propuestas();
-        assert!(hallazgo_bloqueado(&con_cartera, &propuestas));
-        assert!(!hallazgo_bloqueado(&sin_cartera, &propuestas));
-        let aprobadas = aprobar(&propuestas, "fin-ventas-cartera");
-        assert!(!hallazgo_bloqueado(&con_cartera, &aprobadas));
-    }
-
-    #[test]
-    fn los_hallazgos_reales_de_andina_se_bloquean_solo_el_de_cafe_altura() {
+    fn los_hallazgos_reales_dependen_del_permiso_sobre_la_cartera() {
         let c = andina();
         let propuestas = reglas_propuestas();
-        let bloqueados: Vec<String> = hallazgos_primer_dia(&c, HOY)
-            .into_iter()
-            .filter(|h| hallazgo_bloqueado(h, &propuestas))
-            .map(|h| h.titulo)
-            .collect();
-        assert_eq!(bloqueados.len(), 1, "{bloqueados:?}");
-        assert!(bloqueados[0].contains("Café Altura"));
+        let sin = hallazgos_primer_dia(&c, HOY, &propuestas);
+        let texto_sin = format!("{sin:?}");
+        assert_eq!(sin.len(), 3, "el de Café Altura sigue, sin cartera");
+        assert!(
+            !texto_sin.contains("FAC-") && !texto_sin.contains("$18.400.000"),
+            "{texto_sin}"
+        );
+        let aprobadas = aprobar(&propuestas, "fin-ventas-cartera");
+        let con = hallazgos_primer_dia(&c, HOY, &aprobadas);
+        assert!(format!("{con:?}").contains("FAC-1019"));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 Entrada al Hackathon 30X, reto de Mycelium "Comienza con tu segundo cerebro". Hecho en Rust, compilado a WebAssembly y publicado como sitio estático en Cloudflare.
 
-- Demo: DEMO_URL
+- Demo: https://ilico-segundo-cerebro.martinfurbano.workers.dev
 - Pitch (3 min): PITCH_URL
 
 ## El problema y la propuesta

@@ -490,36 +490,45 @@ pub fn FilaAccion(
 pub fn Inicio() -> impl IntoView {
     let ap = Aprobacion::nueva();
     let estado = ap.estado;
-    let (acciones, agenda, visita, frios) = estado.corpus.with_value(|c| {
-        (
-            motor::bandeja(c, HOY),
-            agenda_de_hoy(c, HOY),
-            id_para_visita(c),
-            motor::clientes_enfriandose(c, HOY, DIAS_FRIO).len(),
-        )
+    // La Bandeja lee las reglas dentro del memo: si Martín aprueba la cartera en Permisos, cambia.
+    let acciones = Memo::new(move |_| {
+        estado
+            .corpus
+            .with_value(|c| estado.reglas.with(|r| motor::bandeja(c, HOY, r)))
     });
-    let hay_acciones = !acciones.is_empty();
-    let pendientes = {
-        let acciones = acciones.clone();
-        Memo::new(move |_| {
+    let (agenda, visita) = estado
+        .corpus
+        .with_value(|c| (agenda_de_hoy(c, HOY), id_para_visita(c)));
+    let frios = Memo::new(move |_| {
+        estado.corpus.with_value(|c| {
+            estado
+                .reglas
+                .with(|r| motor::clientes_enfriandose(c, HOY, DIAS_FRIO, r).len())
+        })
+    });
+    let pendientes = Memo::new(move |_| {
+        acciones.with(|lista| {
             estado.acciones_aprobadas.with(|ap| {
                 estado
                     .acciones_descartadas
-                    .with(|de| ids_pendientes(&acciones, ap, de))
+                    .with(|de| ids_pendientes(lista, ap, de))
             })
         })
+    });
+    let filas = move || {
+        acciones
+            .get()
+            .into_iter()
+            .map(|a| {
+                let id = a.id.clone();
+                let destacada = Signal::derive(move || pendientes.get().first() == Some(&id));
+                view! { <FilaAccion accion=a ap=ap destacada=destacada /> }
+            })
+            .collect_view()
     };
-    let filas = acciones
-        .into_iter()
-        .map(|a| {
-            let id = a.id.clone();
-            let destacada = Signal::derive(move || pendientes.get().first() == Some(&id));
-            view! { <FilaAccion accion=a ap=ap destacada=destacada /> }
-        })
-        .collect_view();
     let resumen = move || {
         let n = pendientes.get().len();
-        if !hay_acciones {
+        if acciones.with(Vec::is_empty) {
             return view! {
                 <p class="texto-2">
                     "Tu Bandeja está vacía. Cuando un honguito prepare algo, aparece aquí para tu sí."
@@ -556,7 +565,7 @@ pub fn Inicio() -> impl IntoView {
     let ruta_visita = visita
         .map(|id| format!("/visita/{id}"))
         .unwrap_or_else(|| "/enfriandose".to_string());
-    let texto_frios = texto_frios(frios);
+    let texto_frios = move || texto_frios(frios.get());
 
     view! {
         <AppShell>
@@ -618,6 +627,13 @@ pub fn Inicio() -> impl IntoView {
 mod tests {
     use super::*;
     use memoria::corpus::andina;
+    use memoria::model::ReglaCompartir;
+    use memoria::permisos::{aprobar, reglas_propuestas};
+
+    /// Las reglas con la cartera de Finanzas ya aprobada por Martín.
+    fn cartera_aprobada() -> Vec<ReglaCompartir> {
+        aprobar(&reglas_propuestas(), "fin-ventas-cartera")
+    }
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -810,7 +826,7 @@ mod tests {
     #[test]
     fn la_bandeja_real_trae_borradores_con_fuente_y_un_pedido_a_martin() {
         let c = andina();
-        let b = motor::bandeja(&c, HOY);
+        let b = motor::bandeja(&c, HOY, &cartera_aprobada());
         assert!(b.len() >= 4);
         assert!(b.iter().all(|a| !a.fuentes.is_empty()));
         assert!(b.iter().all(|a| {
@@ -823,7 +839,23 @@ mod tests {
         for a in &b {
             assert!(!subtitulo_accion(a, "Martín").contains('<'), "{}", a.id);
         }
-        assert_eq!(motor::clientes_enfriandose(&c, HOY, DIAS_FRIO).len(), 2);
+        assert_eq!(
+            motor::clientes_enfriandose(&c, HOY, DIAS_FRIO, &cartera_aprobada()).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn la_bandeja_sin_permiso_no_trae_cartera_y_con_permiso_si() {
+        let c = andina();
+        let texto = |reglas: &[ReglaCompartir]| format!("{:?}", motor::bandeja(&c, HOY, reglas));
+        let sin = texto(&reglas_propuestas());
+        assert!(
+            !sin.contains("FAC-") && !sin.contains("acc-recordatorio"),
+            "{sin}"
+        );
+        assert!(sin.contains("acc-pedido-martin-cafe-altura"));
+        assert!(texto(&cartera_aprobada()).contains("FAC-1019"));
     }
 
     #[test]
@@ -833,7 +865,7 @@ mod tests {
         for k in indicadores(HOY) {
             todo.push_str(&format!("{k:?}"));
         }
-        for a in motor::bandeja(&c, HOY) {
+        for a in motor::bandeja(&c, HOY, &cartera_aprobada()) {
             todo.push_str(&subtitulo_accion(&a, "Martín"));
             todo.push_str(&aviso_aprobacion(&a, "Martín"));
             todo.push_str(&resultado_aprobado(&a, "Martín").0);

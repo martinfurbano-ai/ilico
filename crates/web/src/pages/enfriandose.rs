@@ -319,9 +319,11 @@ pub fn Enfriandose() -> impl IntoView {
     let umbral = RwSignal::new(DIAS_DOS_SEMANAS);
     let listo = usar_listo();
     let lista = Memo::new(move |_| {
-        estado
-            .corpus
-            .with_value(|c| clientes_enfriandose(c, HOY, umbral.get()))
+        estado.corpus.with_value(|c| {
+            estado
+                .reglas
+                .with(|r| clientes_enfriandose(c, HOY, umbral.get(), r))
+        })
     });
 
     let selector = UMBRALES

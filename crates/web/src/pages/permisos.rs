@@ -21,6 +21,20 @@ const ESPERA_BANDEJA_MS: u64 = 1400;
 /// Id de la persona que es Sofía en el corpus: sus reglas no pasan por la Bandeja de nadie.
 const ID_SOFIA: &str = "sofia";
 const RUTA_SIGUIENTE: &str = "/primer-dia";
+/// Texto que recibe el foco por código: no dibuja aro.
+const SIN_ARO: &str = "outline: none";
+
+/// Mueve el foco a un texto que acaba de aparecer, cuando la vista ya se pintó.
+fn enfocar_luego(destino: NodeRef<html::P>) {
+    set_timeout(
+        move || {
+            if let Some(Some(el)) = destino.try_get_untracked() {
+                let _ = el.focus();
+            }
+        },
+        Duration::ZERO,
+    );
+}
 
 // ---------------------------------------------------------------------------
 // Lógica pura (con pruebas nativas)
@@ -195,6 +209,21 @@ fn aviso_cerrada(dato: &str, a: Area) -> String {
     )
 }
 
+/// "Volver a empezar" solo tiene sentido si ya hay algo resuelto.
+fn mostrar_reinicio(hechas: usize) -> bool {
+    hechas > 0
+}
+
+/// Cada reinicio abre una generación nueva: lo que se pidió antes ya no cuenta.
+fn siguiente_generacion(actual: u32) -> u32 {
+    actual.wrapping_add(1)
+}
+
+/// Una respuesta simulada solo se aplica si sigue en la generación en que se pidió.
+fn respuesta_vigente(pedida_en: u32, actual: u32) -> bool {
+    pedida_en == actual
+}
+
 fn clave_auditoria(l: &Auditoria) -> String {
     format!("{}|{}|{}|{}", l.honguito, l.que_hizo, l.permiso, l.cuando)
 }
@@ -209,6 +238,11 @@ pub fn Permisos() -> impl IntoView {
     let navegar = use_navigate();
     let en_bandeja = RwSignal::new(Vec::<String>::new());
     let aviso = RwSignal::new(String::new());
+    // Sube con cada reinicio: las respuestas simuladas pendientes se descartan al llegar.
+    let generacion = RwSignal::new(0u32);
+    let confirmando = RwSignal::new(false);
+    let pregunta_reinicio = NodeRef::<html::P>::new();
+    let aviso_ref = NodeRef::<html::P>::new();
     let personas = estado.corpus.with_value(|c| c.personas.clone());
     let por_grupo = estado.reglas.with_untracked(|r| grupos(r));
 
@@ -235,8 +269,15 @@ pub fn Permisos() -> impl IntoView {
                 Orden::PedirSi => {
                     en_bandeja.update(|v| *v = con_id(v, &id));
                     aviso.set(format!("Mandado a la Bandeja de {dueno}."));
+                    let pedida_en = generacion.get_untracked();
                     set_timeout(
                         move || {
+                            let vigente = generacion
+                                .try_get_untracked()
+                                .is_some_and(|actual| respuesta_vigente(pedida_en, actual));
+                            if !vigente {
+                                return;
+                            }
                             let _ = estado.reglas.try_update(|r| *r = aprobar(r, &id));
                             let _ = en_bandeja.try_update(|v| *v = sin_id(v, &id));
                             let _ = aviso.try_set(aviso_aprobada(&dueno, &regla.dato, false));
@@ -253,10 +294,22 @@ pub fn Permisos() -> impl IntoView {
     let pendientes = move || total.saturating_sub(hechas.get());
     let registro = Memo::new(move |_| estado.reglas.with(|r| registro_auditoria(r)));
     let al_siguiente = Callback::new(move |_| navegar(RUTA_SIGUIENTE, Default::default()));
+    let pedir_confirmacion = Callback::new(move |_| {
+        confirmando.set(true);
+        enfocar_luego(pregunta_reinicio);
+    });
+    let cancelar_reinicio = Callback::new(move |_| {
+        confirmando.set(false);
+        aviso.set("Sigues donde estabas: tus decisiones se quedan.".to_string());
+        enfocar_luego(aviso_ref);
+    });
     let reiniciar = Callback::new(move |_| {
+        generacion.update(|g| *g = siguiente_generacion(*g));
         estado.reglas.set(reglas_propuestas());
         en_bandeja.set(Vec::new());
+        confirmando.set(false);
         aviso.set("Volvimos al principio: las seis reglas esperan tu decisión.".to_string());
+        enfocar_luego(aviso_ref);
     });
 
     let tarjetas = por_grupo
@@ -306,14 +359,55 @@ pub fn Permisos() -> impl IntoView {
                     <p class="texto-2">
                         {move || format!("{} de {} reglas resueltas.", hechas.get(), total)}
                     </p>
-                    <p class="texto" role="status" aria-live="polite">{move || aviso.get()}</p>
-                    <div>
-                        <Boton
-                            texto="Volver a empezar".to_string()
-                            variante=Variante::Fantasma
-                            al_hacer_clic=reiniciar
-                        />
-                    </div>
+                    <p
+                        class="texto"
+                        role="status"
+                        aria-live="polite"
+                        tabindex="-1"
+                        style=SIN_ARO
+                        node_ref=aviso_ref
+                    >
+                        {move || aviso.get()}
+                    </p>
+                    {move || {
+                        if !mostrar_reinicio(hechas.get()) {
+                            return None;
+                        }
+                        let vista = if confirmando.get() {
+                            view! {
+                                <div class="pila" role="group" aria-label="Confirmar reinicio">
+                                    <p class="texto" tabindex="-1" style=SIN_ARO node_ref=pregunta_reinicio>
+                                        "¿Volver a empezar? Se borran tus decisiones y las seis reglas quedan pendientes."
+                                    </p>
+                                    <div class="fila-h">
+                                        <Boton
+                                            texto="Sí, reiniciar".to_string()
+                                            variante=Variante::Secundario
+                                            al_hacer_clic=reiniciar
+                                        />
+                                        <Boton
+                                            texto="Cancelar".to_string()
+                                            variante=Variante::Fantasma
+                                            al_hacer_clic=cancelar_reinicio
+                                        />
+                                    </div>
+                                </div>
+                            }
+                            .into_any()
+                        } else {
+                            view! {
+                                <div>
+                                    <Boton
+                                        texto="Volver a empezar".to_string()
+                                        variante=Variante::Fantasma
+                                        al_hacer_clic=pedir_confirmacion
+                                    />
+                                </div>
+                            }
+                            .into_any()
+                        };
+                        Some(vista)
+                    }}
                 </div>
             </Tarjeta>
             <div class="dos-columnas">
@@ -702,6 +796,30 @@ mod pruebas {
             aviso_cerrada("Nómina", Area::Ventas),
             "Quedó cerrado: «Nómina» no se comparte con Ventas."
         );
+    }
+
+    #[test]
+    fn el_reinicio_solo_se_ofrece_si_hay_avance() {
+        assert!(!mostrar_reinicio(0));
+        assert!(mostrar_reinicio(1));
+        assert!(mostrar_reinicio(6));
+    }
+
+    #[test]
+    fn una_respuesta_pendiente_no_sobrevive_a_un_reinicio() {
+        let al_pedir = 3;
+        assert!(respuesta_vigente(al_pedir, al_pedir), "sin reinicio llega");
+        let despues = siguiente_generacion(al_pedir);
+        assert_ne!(despues, al_pedir);
+        assert!(
+            !respuesta_vigente(al_pedir, despues),
+            "con reinicio se descarta"
+        );
+        assert!(
+            respuesta_vigente(despues, despues),
+            "lo pedido despues sí llega"
+        );
+        assert_ne!(siguiente_generacion(u32::MAX), u32::MAX);
     }
 
     #[test]

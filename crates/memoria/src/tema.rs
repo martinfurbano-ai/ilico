@@ -102,6 +102,9 @@ const UMBRAL_FONDO_CLARO: f64 = 0.40;
 /// Contrastes minimos (WCAG): tinta AAA, texto AA, grafico y componentes 3:1.
 const MIN_TINTA: f64 = 7.0;
 const MIN_TEXTO: f64 = 4.5;
+/// Texto pequeno (11 a 13 px, etiquetas y notas): margen sobre 4.5 porque la mancha local puede
+/// quedar por debajo del promedio de las muestras.
+const MIN_TEXTO_PEQUENO: f64 = 5.0;
 const MIN_GRAFICO: f64 = 3.0;
 /// Opacidad del vidrio: inicio por modo, paso y topes (en centesimas para evitar deriva).
 const ALFA_INICIAL_OSCURO: u32 = 30;
@@ -269,7 +272,8 @@ fn acento_para(muestras: &[Rgb], modo: Modo) -> Rgb {
         .filter(|(i, _)| modo == Modo::Oscuro || *i != ACENTO_AMBAR)
         .map(|(_, par)| del_modo(*par))
         .max_by(|a, b| {
-            distancia_tono(a_hsl(*a).0, dominante).total_cmp(&distancia_tono(a_hsl(*b).0, dominante))
+            distancia_tono(a_hsl(*a).0, dominante)
+                .total_cmp(&distancia_tono(a_hsl(*b).0, dominante))
         })
         .unwrap_or_else(|| del_modo(ACENTOS[0]))
 }
@@ -443,7 +447,7 @@ fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
         let rango = rango_compuestos(muestras, base.vidrio, alfa);
         let cumple = peor_contraste(tinta_base, rango) >= MIN_TINTA
             && peor_contraste(tinta_2_base, rango) >= MIN_TEXTO
-            && peor_contraste(tinta_3_base, rango) >= MIN_TEXTO;
+            && peor_contraste(tinta_3_base, rango) >= MIN_TEXTO_PEQUENO;
         if cumple || pct >= tope_pct {
             break alfa;
         }
@@ -463,10 +467,11 @@ fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
     // Regla 3 (y 2 si el tope no alcanzo): tintas.
     let tinta = corregir(tinta_base, MIN_TINTA);
     let tinta_2 = corregir(tinta_2_base, MIN_TEXTO);
-    let tinta_3 = corregir(tinta_3_base, MIN_TEXTO);
+    let tinta_3 = corregir(tinta_3_base, MIN_TEXTO_PEQUENO);
 
     // Regla 4: acento, y la tinta que va encima de el.
-    let acento = corregir(acento_para(muestras, modo), MIN_GRAFICO);
+    // El acento tambien colorea etiquetas de 12 px: se exige el minimo de texto pequeno.
+    let acento = corregir(acento_para(muestras, modo), MIN_TEXTO_PEQUENO);
     let sobre_acento = if contraste(TINTA_OSCURA, acento) >= contraste(TINTA_CLARA, acento) {
         TINTA_OSCURA
     } else {
@@ -609,7 +614,11 @@ pub fn fondos_predefinidos() -> Vec<Fondo> {
     let mut bosque = fondo(
         "bosque",
         "Bosque",
-        [("#5a4a1f", 0, 0), ("#33452a", 100, 100), ("#3a2f16", 88, 12)],
+        [
+            ("#5a4a1f", 0, 0),
+            ("#33452a", 100, 100),
+            ("#3a2f16", 88, 12),
+        ],
         ("#15160f", "#0d0e0a"),
     );
     bosque.muestras = MUESTRAS_BOSQUE.to_vec();
@@ -618,7 +627,11 @@ pub fn fondos_predefinidos() -> Vec<Fondo> {
         fondo(
             "niebla",
             "Niebla",
-            [("#fff8e8", 15, 0), ("#dfe6d3", 100, 100), ("#f1e4ec", 88, 12)],
+            [
+                ("#fff8e8", 15, 0),
+                ("#dfe6d3", 100, 100),
+                ("#f1e4ec", 88, 12),
+            ],
             ("#f6f1e7", "#e9e2d3"),
         ),
         fondo(
@@ -630,25 +643,41 @@ pub fn fondos_predefinidos() -> Vec<Fondo> {
         fondo(
             "oceano",
             "Océano",
-            [("#0f8f9a", 100, 0), ("#0b3d7a", 0, 100), ("#1a56a3", 25, 20)],
+            [
+                ("#0f8f9a", 100, 0),
+                ("#0b3d7a", 0, 100),
+                ("#1a56a3", 25, 20),
+            ],
             ("#06204f", "#021233"),
         ),
         fondo(
             "aurora",
             "Aurora",
-            [("#169a73", 8, 100), ("#1f8f9e", 50, 0), ("#6a4cae", 100, 40)],
+            [
+                ("#169a73", 8, 100),
+                ("#1f8f9e", 50, 0),
+                ("#6a4cae", 100, 40),
+            ],
             ("#0a0f1f", "#060814"),
         ),
         fondo(
             "arena",
             "Arena",
-            [("#f8efe0", 20, 0), ("#e2cca4", 100, 100), ("#f2dfcf", 85, 10)],
+            [
+                ("#f8efe0", 20, 0),
+                ("#e2cca4", 100, 100),
+                ("#f2dfcf", 85, 10),
+            ],
             ("#efe3cf", "#d9c4a0"),
         ),
         fondo(
             "grafito",
             "Grafito",
-            [("#9a9a98", 20, 0), ("#5c5c5a", 100, 100), ("#838381", 80, 20)],
+            [
+                ("#9a9a98", 20, 0),
+                ("#5c5c5a", 100, 100),
+                ("#838381", 80, 20),
+            ],
             ("#8a8a88", "#6f6f6d"),
         ),
         fondo(
@@ -999,7 +1028,7 @@ mod tests {
                 .map(|m| contraste(t.tinta_3, mezclar(t.vidrio, *m, menor)))
                 .fold(f64::MAX, f64::min);
             assert!(
-                peor < 7.0 || peor2 < 4.5,
+                peor < 7.0 || peor2 < MIN_TEXTO_PEQUENO,
                 "{nombre}: el alfa {menor} ya cumplia"
             );
         }
@@ -1270,7 +1299,10 @@ mod tests {
     // ---------- acento que resalta y fondos que se transforman ----------
 
     fn tema_de(id: &str) -> Tema {
-        let f = fondos_predefinidos().into_iter().find(|f| f.id == id).expect(id);
+        let f = fondos_predefinidos()
+            .into_iter()
+            .find(|f| f.id == id)
+            .expect(id);
         tema_para(&f.muestras)
     }
 
@@ -1285,12 +1317,20 @@ mod tests {
             .into_iter()
             .map(|f| (f.id, f.muestras))
             .collect();
-        casos.extend(fondos_sinteticos().into_iter().map(|(n, m)| (n.to_string(), m)));
+        casos.extend(
+            fondos_sinteticos()
+                .into_iter()
+                .map(|(n, m)| (n.to_string(), m)),
+        );
         for (nombre, muestras) in casos {
             let t = tema_para(&muestras);
             let (_, s, _) = a_hsl(t.acento);
             assert!(s >= 0.5, "{nombre}: acento apagado (saturacion {s:.2})");
-            assert!(!es_verde(t.acento), "{nombre}: acento verde ({:.0} grados)", tono(t.acento));
+            assert!(
+                !es_verde(t.acento),
+                "{nombre}: acento verde ({:.0} grados)",
+                tono(t.acento)
+            );
             assert!(luminancia(t.acento) >= 0.06, "{nombre}: acento casi negro");
         }
     }
@@ -1298,7 +1338,10 @@ mod tests {
     #[test]
     fn acento_se_aleja_del_tono_del_fondo() {
         for id in ["bosque", "atardecer", "oceano", "aurora"] {
-            let f = fondos_predefinidos().into_iter().find(|f| f.id == id).expect(id);
+            let f = fondos_predefinidos()
+                .into_iter()
+                .find(|f| f.id == id)
+                .expect(id);
             let dominante = tono_dominante(&f.muestras).expect("fondo con color");
             let t = tema_para(&f.muestras);
             let d = (tono(t.acento) - dominante).abs();
@@ -1316,23 +1359,36 @@ mod tests {
     #[test]
     fn fondos_predefinidos_tienen_malla_que_se_transforma() {
         for f in fondos_predefinidos() {
-            let m = f.malla.as_ref().unwrap_or_else(|| panic!("{} sin malla", f.id));
+            let m = f
+                .malla
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} sin malla", f.id));
             assert_eq!(f.css, css_de_malla(m), "{}: el css sale de la malla", f.id);
             let vars = variables_malla(m);
             let nombres: Vec<&str> = vars.iter().map(|(k, _)| k.as_str()).collect();
             assert_eq!(
                 nombres,
-                ["--fa", "--fb", "--fc", "--f1", "--f2", "--fax", "--fay", "--fbx", "--fby", "--fcx", "--fcy"],
+                [
+                    "--fa", "--fb", "--fc", "--f1", "--f2", "--fax", "--fay", "--fbx", "--fby",
+                    "--fcx", "--fcy"
+                ],
                 "{}",
                 f.id
             );
             for (color, _, _) in m.manchas {
-                assert!(f.muestras.contains(&color), "{}: la muestra incluye cada mancha", f.id);
+                assert!(
+                    f.muestras.contains(&color),
+                    "{}: la muestra incluye cada mancha",
+                    f.id
+                );
             }
             assert!(vars[5].1.ends_with('%'));
         }
         assert_eq!(
-            fondos_predefinidos().iter().find(|f| f.id == "oceano").map(|f| f.nombre.as_str()),
+            fondos_predefinidos()
+                .iter()
+                .find(|f| f.id == "oceano")
+                .map(|f| f.nombre.as_str()),
             Some("Océano")
         );
     }

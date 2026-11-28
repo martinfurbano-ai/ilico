@@ -446,7 +446,17 @@ fn id_de_fuente(m: &MapaDatos, fuente: Fuente) -> Option<String> {
         .map(|n| n.id.clone())
 }
 
-fn movimiento_reducido() -> bool {
+/// Lo que dice una fuente que no está entre las que Sofía usa. Las seis de Laura sí están
+/// conectadas (Sofía solo decide si las usa); solo las demás (Zoom) están sin conectar.
+fn nota_sin_usar(fuente: Fuente) -> &'static str {
+    if CONECTADAS_POR_LAURA.contains(&fuente) {
+        "Conectada, no la usas"
+    } else {
+        "Sin conectar"
+    }
+}
+
+pub(super) fn movimiento_reducido() -> bool {
     web_sys::window()
         .and_then(|w| {
             w.match_media("(prefers-reduced-motion: reduce)")
@@ -524,7 +534,7 @@ pub fn MapaVivo(
             medidas.fuente
         );
         if !conectada {
-            let nota = "Sin conectar";
+            let nota = nota_sin_usar(fuente);
             return view! {
                 <div
                     class="chip-fuente"
@@ -856,6 +866,18 @@ mod pruebas {
 
     fn completo() -> MapaDatos {
         motor::mapa(&andina())
+    }
+
+    #[test]
+    fn una_fuente_de_laura_que_sofia_no_marco_no_dice_sin_conectar() {
+        for f in CONECTADAS_POR_LAURA {
+            let nota = nota_sin_usar(f);
+            assert_eq!(nota, "Conectada, no la usas", "{f:?}");
+            assert!(!nota.contains("Sin conectar"));
+        }
+        assert_eq!(nota_sin_usar(Fuente::Zoom), "Sin conectar");
+        assert!(!nota_sin_usar(Fuente::Zoom).contains('\u{2014}'));
+        assert!(!nota_sin_usar(Fuente::Gmail).contains('\u{2014}'));
     }
 
     #[test]

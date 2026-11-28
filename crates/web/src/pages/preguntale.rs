@@ -250,7 +250,6 @@ pub fn Preguntale() -> impl IntoView {
     let fase = RwSignal::new(Fase::Reposo);
     let derivada = RwSignal::new(false);
     let todas = sugerencias(motor::preguntas_sugeridas());
-    let ejemplo = todas.first().cloned().unwrap_or_default();
 
     // Cada pregunta nueva en la URL (o repetida) arranca una búsqueda con su pausa.
     // La pausa se cancela si cambia la pregunta o se sale de la pantalla.
@@ -267,9 +266,12 @@ pub fn Preguntale() -> impl IntoView {
         fase.set(Fase::Pensando(pregunta.clone()));
         let listo = set_timeout_with_handle(
             move || {
-                let r = estado
-                    .corpus
-                    .with_value(|c| motor::preguntar(c, &pregunta, HOY));
+                // Lee las reglas al responder: lo que Martín aprobó en Permisos decide qué se muestra.
+                let r = estado.corpus.with_value(|c| {
+                    estado
+                        .reglas
+                        .with_untracked(|reglas| motor::preguntar(c, &pregunta, HOY, reglas))
+                });
                 fase.set(Fase::Lista(Box::new(r)));
             },
             PAUSA_PENSANDO,
@@ -354,7 +356,7 @@ pub fn Preguntale() -> impl IntoView {
                     autocomplete="off"
                     enterkeyhint="send"
                     aria-label="Tu pregunta"
-                    placeholder=format!("Por ejemplo: {ejemplo}")
+                    placeholder="Escribe tu pregunta"
                     prop:value=move || texto.get()
                     on:input=move |e| texto.set(event_target_value(&e))
                 />
@@ -375,6 +377,7 @@ mod tests {
     use super::*;
     use memoria::corpus::andina;
     use memoria::model::TipoAccion;
+    use memoria::permisos::{aprobar, reglas_propuestas};
 
     fn codificar_falso(t: &str) -> String {
         t.replace(' ', "%20")
@@ -448,7 +451,7 @@ mod tests {
             "No encuentro eso en el cerebro de Andina Alimentos, así que no te voy a inventar una respuesta. Busqué en 12.480 correos, 1.204 archivos y 186 reuniones."
         );
         let c = andina();
-        let r = motor::preguntar(&c, "¿Cuál es el precio del dólar mañana?", HOY);
+        let r = motor::preguntar(&c, "¿Cuál es el precio del dólar mañana?", HOY, &[]);
         assert!(!r.sabe);
         assert_eq!(r.cuerpo, NO_SABE);
         assert_eq!(honguito_de_derivacion(&r), "Morel");
@@ -456,7 +459,7 @@ mod tests {
 
     #[test]
     fn la_derivacion_usa_el_nombre_del_motor_y_por_defecto_morel() {
-        let mut r = motor::preguntar(&andina(), "¿Cuál es el precio del dólar mañana?", HOY);
+        let mut r = motor::preguntar(&andina(), "¿Cuál es el precio del dólar mañana?", HOY, &[]);
         r.derivar_a = Some("Spore".to_string());
         assert_eq!(honguito_de_derivacion(&r), "Spore");
         r.derivar_a = None;
@@ -478,8 +481,9 @@ mod tests {
     #[test]
     fn cada_sugerida_se_responde_con_fuente_o_con_el_texto_de_no_se() {
         let c = andina();
+        let reglas = aprobar(&reglas_propuestas(), "fin-ventas-cartera");
         for p in sugerencias(motor::preguntas_sugeridas()) {
-            let r = motor::preguntar(&c, &p, HOY);
+            let r = motor::preguntar(&c, &p, HOY, &reglas);
             if r.sabe {
                 assert!(!r.fuentes.is_empty(), "{p} sin fuentes");
                 assert!(!r.cuerpo.is_empty(), "{p}");
@@ -487,6 +491,23 @@ mod tests {
                 assert_eq!(r.cuerpo, NO_SABE, "{p}");
             }
         }
+    }
+
+    #[test]
+    fn sin_permiso_la_deuda_se_explica_y_con_permiso_se_responde() {
+        let c = andina();
+        let p = "¿Cuánto nos debe Café Altura?";
+        let sin = motor::preguntar(&c, p, HOY, &reglas_propuestas());
+        assert!(sin.sabe, "la pantalla debe mostrar el texto del motor");
+        assert!(sin.cuerpo.contains("Pídele el sí a Martín en Permisos"));
+        assert!(!sin.cuerpo.contains('$') && sin.items.is_empty());
+        let con = motor::preguntar(
+            &c,
+            p,
+            HOY,
+            &aprobar(&reglas_propuestas(), "fin-ventas-cartera"),
+        );
+        assert!(con.cuerpo.contains("$18.400.000"));
     }
 
     #[test]

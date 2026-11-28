@@ -22,6 +22,15 @@ const FIRMA: &str = "Un abrazo, Sofía";
 const TEXTO_NO_SE: &str = "No encuentro eso en el cerebro de Andina Alimentos, así que no te voy a inventar una respuesta. Busqué en 12.480 correos, 1.204 archivos y 186 reuniones.";
 /// Quién recibe lo que el cerebro no sabe.
 const DERIVAR_A: &str = "Morel";
+/// Lo que Ventas lee de la cartera de Finanzas, para emparejar con `permisos::nivel_para`.
+const DATO_CARTERA: &str = "cartera";
+/// Lo que se le dice a Sofía cuando Finanzas todavía no comparte la cartera.
+const TEXTO_SIN_CARTERA: &str =
+    "Finanzas todavía no comparte la cartera con Ventas. Pídele el sí a Martín en Permisos.";
+/// El honguito de Finanzas, a quien se deriva lo de cartera mientras no esté compartida.
+const DERIVAR_CARTERA: &str = "Reishi";
+/// Cómo se cita la hoja de cartera cuando Finanzas comparte solo un resumen.
+const DETALLE_RESUMEN_CARTERA: &str = "Resumen de la cartera";
 /// Palabras que abren el nombre de un cliente y no lo identifican.
 const GENERICAS: [&str; 6] = [
     "hotel",
@@ -433,6 +442,21 @@ fn total(fs: &[&Factura]) -> u64 {
     fs.iter().map(|f| f.monto).sum()
 }
 
+/// Cuánto de la cartera de Finanzas puede ver Ventas según las reglas aprobadas.
+fn nivel_cartera(reglas: &[ReglaCompartir]) -> Nivel {
+    nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA)
+}
+
+/// La hoja de cartera como fuente, solo si Ventas puede leerla. Con un resumen se cita como resumen.
+fn cita_cartera(c: &Corpus, nivel: Nivel, detalle: &str) -> Option<Cita> {
+    let detalle = match nivel {
+        Nivel::Nunca => return None,
+        Nivel::SoloResumen => DETALLE_RESUMEN_CARTERA,
+        Nivel::Completo => detalle,
+    };
+    hoja_cartera(c).map(|r| cita(r, detalle))
+}
+
 fn accion(
     id: String,
     tipo: TipoAccion,
@@ -571,7 +595,11 @@ fn texto_seguimiento(
 }
 
 /// Recordatorio de pago de Reishi por las facturas abiertas de un cliente con alguna vencida.
-fn recordatorio_pago(c: &Corpus, cli: &Cliente, hoy: Fecha) -> Option<Accion> {
+/// Sin permiso sobre la cartera no hay recordatorio; con un resumen solo lleva el total vencido.
+fn recordatorio_pago(c: &Corpus, cli: &Cliente, hoy: Fecha, nivel: Nivel) -> Option<Accion> {
+    if nivel == Nivel::Nunca {
+        return None;
+    }
     let vencidas = facturas_vencidas(c, &cli.id, hoy);
     let primera = vencidas.first()?;
     let hist = historial(c, &cli.id);
@@ -583,43 +611,65 @@ fn recordatorio_pago(c: &Corpus, cli: &Cliente, hoy: Fecha) -> Option<Accion> {
     let frase_promesa = promesa
         .map(|(r, p)| format!(" Nos escribiste el {} que pagaban «{p}».", dia_mes(r.fecha)))
         .unwrap_or_default();
-    let mut citas: Vec<Cita> = hoja_cartera(c)
-        .map(|r| cita(r, "Facturas abiertas del cliente"))
+    let mut citas: Vec<Cita> = cita_cartera(c, nivel, "Facturas abiertas del cliente")
         .into_iter()
         .collect();
     citas.extend(promesa.map(|(r, _)| cita(r, "Promesa de pago")));
+    let (asunto, deuda) = match nivel {
+        Nivel::Completo => (
+            format!("Recordatorio de pago, {}", primera.id),
+            frase_facturas(&abiertas, hoy),
+        ),
+        _ => (
+            "Recordatorio de pago".to_string(),
+            format!("Tienes un saldo vencido de {}.", pesos(total(&vencidas))),
+        ),
+    };
     Some(accion(
         format!("acc-recordatorio-{}", cli.id),
         TipoAccion::BorradorCorreo,
         "Reishi",
         destinatario(cli, &hist, true),
-        format!("Recordatorio de pago, {}", primera.id),
+        asunto,
         format!(
-            "Hola {}, te escribo de Andina Alimentos. {}{frase_promesa} ¿Nos confirmas la fecha de pago? Gracias, Sofía",
-            primer_nombre(&cli.contacto),
-            frase_facturas(&abiertas, hoy)
+            "Hola {}, te escribo de Andina Alimentos. {deuda}{frase_promesa} ¿Nos confirmas la fecha de pago? Gracias, Sofía",
+            primer_nombre(&cli.contacto)
         ),
         citas,
     ))
 }
 
-/// Pide el sí de Martín (finanzas) antes de responder un descuento a un cliente con deuda.
-fn pedido_a_martin(c: &Corpus, cli: &Cliente, hoy: Fecha) -> Option<Accion> {
+/// Texto del pedido a Martín según lo que Ventas puede ver de la cartera.
+/// Sin permiso no se sabe quién debe: el pedido nace solo del descuento que pidió el cliente.
+fn texto_pedido_a_martin(
+    c: &Corpus,
+    cli: &Cliente,
+    hoy: Fecha,
+    nivel: Nivel,
+    pct: &str,
+) -> Option<(String, String)> {
+    if nivel == Nivel::Nunca {
+        return Some((
+            format!("{} pide {pct} %: ¿está al día?", cli.nombre),
+            format!(
+                "Martín, {} pide {pct} % de descuento y Ventas no ve la cartera. ¿Me confirmas si está al día antes de que le responda? Gracias, Sofía",
+                cli.nombre
+            ),
+        ));
+    }
     let vencidas = facturas_vencidas(c, &cli.id, hoy);
     let primera = vencidas.first()?;
-    let hist = historial(c, &cli.id);
-    let pedido = hist
-        .iter()
-        .rev()
-        .find(|r| etiqueta(r, "pide_descuento").is_some())?;
-    let pct = etiqueta(pedido, "pide_descuento")?;
-    let mut citas = vec![cita(pedido, "Pidió descuento en el próximo pedido")];
-    citas.extend(hoja_cartera(c).map(|r| cita(r, "Facturas abiertas del cliente")));
-    let base = accion(
-        format!("acc-pedido-martin-{}", cli.id),
-        TipoAccion::PedirAprobacion,
-        "Truffle",
-        "Martín (finanzas)".to_string(),
+    if nivel == Nivel::SoloResumen {
+        return Some((
+            format!("{} pide {pct} %: ¿ya pagó lo vencido?", cli.nombre),
+            format!(
+                "Martín, {} pide {pct} % de descuento y tiene {} vencidos. ¿Me confirmas si ya pagó antes de que le responda? Gracias, Sofía",
+                cli.nombre,
+                pesos(total(&vencidas))
+            ),
+        ));
+    }
+    Some((
         format!("{} pide {pct} %: ¿ya pagó la {}?", cli.nombre, primera.id),
         format!(
             "Martín, {} pide {pct} % de descuento y la {} lleva {} vencida. ¿Me confirmas si ya pagó antes de que le responda? Gracias, Sofía",
@@ -627,6 +677,27 @@ fn pedido_a_martin(c: &Corpus, cli: &Cliente, hoy: Fecha) -> Option<Accion> {
             primera.id,
             dias_texto(dias_vencida(primera, hoy))
         ),
+    ))
+}
+
+/// Pide el sí de Martín (finanzas) antes de responder un descuento a un cliente con deuda.
+fn pedido_a_martin(c: &Corpus, cli: &Cliente, hoy: Fecha, nivel: Nivel) -> Option<Accion> {
+    let hist = historial(c, &cli.id);
+    let pedido = hist
+        .iter()
+        .rev()
+        .find(|r| etiqueta(r, "pide_descuento").is_some())?;
+    let pct = etiqueta(pedido, "pide_descuento")?;
+    let (asunto, cuerpo) = texto_pedido_a_martin(c, cli, hoy, nivel, pct)?;
+    let mut citas = vec![cita(pedido, "Pidió descuento en el próximo pedido")];
+    citas.extend(cita_cartera(c, nivel, "Facturas abiertas del cliente"));
+    let base = accion(
+        format!("acc-pedido-martin-{}", cli.id),
+        TipoAccion::PedirAprobacion,
+        "Truffle",
+        "Martín (finanzas)".to_string(),
+        asunto,
+        cuerpo,
         citas,
     );
     Some(Accion {
@@ -638,10 +709,13 @@ fn pedido_a_martin(c: &Corpus, cli: &Cliente, hoy: Fecha) -> Option<Accion> {
 // ---------------------------------------------------------------------------------------------
 // Primer día
 
-pub fn hallazgos_primer_dia(c: &Corpus, hoy: Fecha) -> Vec<Hallazgo> {
+/// Los hallazgos del primer día. Los que se apoyan en la cartera de Finanzas dependen de `reglas`:
+/// sin permiso no traen facturas, montos ni días, y con un resumen solo el total vencido.
+pub fn hallazgos_primer_dia(c: &Corpus, hoy: Fecha, reglas: &[ReglaCompartir]) -> Vec<Hallazgo> {
+    let nivel = nivel_cartera(reglas);
     [
         hallazgo_plazo(c, hoy),
-        hallazgo_descuento_con_deuda(c, hoy),
+        hallazgo_descuento_con_deuda(c, hoy, nivel),
         hallazgo_hotel_sin_respuesta(c, hoy),
     ]
     .into_iter()
@@ -713,54 +787,97 @@ fn hallazgo_plazo(c: &Corpus, hoy: Fecha) -> Option<Hallazgo> {
         })
 }
 
-/// Un cliente que pide descuento y tiene facturas vencidas.
-fn hallazgo_descuento_con_deuda(c: &Corpus, hoy: Fecha) -> Option<Hallazgo> {
+/// Un cliente que pide descuento. Con permiso sobre la cartera, además, debe facturas vencidas.
+fn hallazgo_descuento_con_deuda(c: &Corpus, hoy: Fecha, nivel: Nivel) -> Option<Hallazgo> {
     c.clientes.iter().find_map(|cli| {
         let hist = historial(c, &cli.id);
-        let pedido = hist.iter().rev().find(|r| etiqueta(r, "pide_descuento").is_some())?;
+        let pedido = hist
+            .iter()
+            .rev()
+            .find(|r| etiqueta(r, "pide_descuento").is_some())?;
         let pct = etiqueta(pedido, "pide_descuento")?;
+        let cita_pedido = cita(pedido, &format!("Pide {pct} % en el próximo pedido"));
+        if nivel == Nivel::Nunca {
+            return Some(Hallazgo {
+                id: format!("h-descuento-{}", cli.id),
+                titulo: format!("{} pide {pct} % de descuento", cli.nombre),
+                detalle: TEXTO_SIN_CARTERA.to_string(),
+                tono: Tono::Atencion,
+                cliente_id: Some(cli.id.clone()),
+                fuentes: vec![cita_pedido],
+                accion: None,
+            });
+        }
         let vencidas = facturas_vencidas(c, &cli.id, hoy);
         let primera = vencidas.first()?;
-        let abiertas = facturas_abiertas(c, &cli.id);
-        let proxima = abiertas
-            .iter()
-            .find(|f| dias_vencida(f, hoy) <= 0)
-            .map(|f| format!(" y la {} vence el {}", f.id, dia_mes(f.vence)))
-            .unwrap_or_default();
         let promesa = hist
             .iter()
             .rev()
             .find_map(|r| etiqueta(r, "promesa_pago").map(|p| (*r, p)));
-        let frase_promesa = promesa
-            .map(|(r, p)| {
+        let mut citas = vec![cita_pedido];
+        citas.extend(cita_cartera(c, nivel, "Facturas abiertas del cliente"));
+        let (titulo, detalle) = if nivel == Nivel::SoloResumen {
+            (
                 format!(
-                    " {} prometió pagar «{p}» el {} y no pagó.",
-                    cli.contacto,
-                    dia_mes(r.fecha)
-                )
-            })
-            .unwrap_or_default();
-        let mut citas = vec![cita(pedido, &format!("Pide {pct} % en el próximo pedido"))];
-        citas.extend(hoja_cartera(c).map(|r| cita(r, "Facturas abiertas del cliente")));
-        citas.extend(promesa.map(|(r, _)| cita(r, "Promesa de pago")));
+                    "{} pide {pct} % de descuento, pero tiene {} vencidos",
+                    cli.nombre,
+                    pesos(total(&vencidas))
+                ),
+                "Finanzas comparte solo un resumen. No conviene dar descuento antes de cobrar."
+                    .to_string(),
+            )
+        } else {
+            citas.extend(promesa.map(|(r, _)| cita(r, "Promesa de pago")));
+            detalle_descuento_con_deuda(c, cli, pct, primera, promesa, hoy)
+        };
         Some(Hallazgo {
             id: format!("h-descuento-{}", cli.id),
-            titulo: format!(
-                "{} pide {pct} % de descuento, pero debe {}",
-                cli.nombre,
-                pesos(total(&abiertas))
-            ),
-            detalle: format!(
-                "La {} lleva {} vencida{proxima}.{frase_promesa} No conviene dar descuento antes de cobrar.",
-                primera.id,
-                dias_texto(dias_vencida(primera, hoy))
-            ),
+            titulo,
+            detalle,
             tono: Tono::Riesgo,
             cliente_id: Some(cli.id.clone()),
             fuentes: citas_unicas(citas),
-            accion: recordatorio_pago(c, cli, hoy),
+            accion: recordatorio_pago(c, cli, hoy, nivel),
         })
     })
+}
+
+/// Título y detalle con la cartera completa: facturas, días vencidos y la promesa incumplida.
+fn detalle_descuento_con_deuda(
+    c: &Corpus,
+    cli: &Cliente,
+    pct: &str,
+    primera: &Factura,
+    promesa: Option<(&Registro, &str)>,
+    hoy: Fecha,
+) -> (String, String) {
+    let abiertas = facturas_abiertas(c, &cli.id);
+    let proxima = abiertas
+        .iter()
+        .find(|f| dias_vencida(f, hoy) <= 0)
+        .map(|f| format!(" y la {} vence el {}", f.id, dia_mes(f.vence)))
+        .unwrap_or_default();
+    let frase_promesa = promesa
+        .map(|(r, p)| {
+            format!(
+                " {} prometió pagar «{p}» el {} y no pagó.",
+                cli.contacto,
+                dia_mes(r.fecha)
+            )
+        })
+        .unwrap_or_default();
+    (
+        format!(
+            "{} pide {pct} % de descuento, pero debe {}",
+            cli.nombre,
+            pesos(total(&abiertas))
+        ),
+        format!(
+            "La {} lleva {} vencida{proxima}.{frase_promesa} No conviene dar descuento antes de cobrar.",
+            primera.id,
+            dias_texto(dias_vencida(primera, hoy))
+        ),
+    )
 }
 
 /// El hotel con propuesta enviada que sigue vivo (sin respuesta, pero todavía no frío).
@@ -802,7 +919,19 @@ fn hallazgo_hotel_sin_respuesta(c: &Corpus, hoy: Fecha) -> Option<Hallazgo> {
 // ---------------------------------------------------------------------------------------------
 // Clientes que se enfrían
 
-pub fn clientes_enfriandose(c: &Corpus, hoy: Fecha, dias_minimos: i64) -> Vec<ClienteFrio> {
+/// Clientes sin respuesta desde hace `dias_minimos` o más. Nada de lo que muestra viene de la cartera
+/// de Finanzas, así que `_reglas` no cambia el resultado: la prueba `cartera_por_nivel` lo vigila
+/// con todos los niveles y la firma queda lista por si un texto futuro la necesita.
+pub fn clientes_enfriandose(
+    c: &Corpus,
+    hoy: Fecha,
+    dias_minimos: i64,
+    _reglas: &[ReglaCompartir],
+) -> Vec<ClienteFrio> {
+    clientes_frios(c, hoy, dias_minimos)
+}
+
+fn clientes_frios(c: &Corpus, hoy: Fecha, dias_minimos: i64) -> Vec<ClienteFrio> {
     let mut frios: Vec<ClienteFrio> = c
         .clientes
         .iter()
@@ -883,11 +1012,22 @@ fn cadencia(pedidos: &[&Pedido]) -> Option<i64> {
 // ---------------------------------------------------------------------------------------------
 // Preparar una visita
 
-pub fn preparar_visita(c: &Corpus, cliente_id: &str, hoy: Fecha) -> Option<Brief> {
+/// El brief de una visita. Lo que viene de la cartera de Finanzas depende de `reglas`: sin permiso
+/// no hay facturas ni cobros, y con un resumen solo el total vencido.
+pub fn preparar_visita(
+    c: &Corpus,
+    cliente_id: &str,
+    hoy: Fecha,
+    reglas: &[ReglaCompartir],
+) -> Option<Brief> {
     let cli = cliente_por_id(c, cliente_id)?;
+    let nivel = nivel_cartera(reglas);
     let hist = historial(c, &cli.id);
     let pedidos = pedidos_de(c, &cli.id);
-    let vencidas = facturas_vencidas(c, &cli.id, hoy);
+    let vencidas = match nivel {
+        Nivel::Nunca => Vec::new(),
+        _ => facturas_vencidas(c, &cli.id, hoy),
+    };
     let plazo = hist
         .iter()
         .rev()
@@ -908,7 +1048,7 @@ pub fn preparar_visita(c: &Corpus, cliente_id: &str, hoy: Fecha) -> Option<Brief
         citas.extend(acta_de(c, d).map(|r| cita(r, &d.titulo)));
     }
     if !vencidas.is_empty() {
-        citas.extend(hoja_cartera(c).map(|r| cita(r, "Facturas abiertas del cliente")));
+        citas.extend(cita_cartera(c, nivel, "Facturas abiertas del cliente"));
     }
 
     Some(Brief {
@@ -916,9 +1056,9 @@ pub fn preparar_visita(c: &Corpus, cliente_id: &str, hoy: Fecha) -> Option<Brief
         quien_decide: format!("{}, {}", cli.contacto, cli.contacto_rol),
         que_compran: que_compran(cli, &hist, &pedidos),
         ultimo_pedido: pedidos.last().map(|p| (*p).clone()),
-        promesas: promesas(cli, &hist, &vencidas),
-        problemas_abiertos: problemas_abiertos(&hist, plazo, &vencidas, subida, hoy),
-        que_proponer: que_proponer(cli, plazo, &vencidas, pedidos.is_empty(), hoy),
+        promesas: promesas(cli, &hist, &vencidas, nivel),
+        problemas_abiertos: problemas_abiertos(&hist, plazo, &vencidas, nivel, subida, hoy),
+        que_proponer: que_proponer(cli, plazo, &vencidas, nivel, pedidos.is_empty(), hoy),
         fuentes: citas_unicas(citas),
     })
 }
@@ -956,7 +1096,7 @@ fn que_compran(cli: &Cliente, hist: &[&Registro], pedidos: &[&Pedido]) -> Vec<St
     }
 }
 
-fn promesas(cli: &Cliente, hist: &[&Registro], vencidas: &[&Factura]) -> Vec<String> {
+fn promesas(cli: &Cliente, hist: &[&Registro], vencidas: &[&Factura], nivel: Nivel) -> Vec<String> {
     let nuestras = sin_repetidos(
         hist.iter()
             .filter_map(|r| etiqueta(r, "promesa"))
@@ -977,10 +1117,11 @@ fn promesas(cli: &Cliente, hist: &[&Registro], vencidas: &[&Factura]) -> Vec<Str
     });
     let del_cliente = hist.iter().rev().find_map(|r| {
         let p = etiqueta(r, "promesa_pago")?;
-        let cierre = vencidas
-            .first()
-            .map(|f| format!(" y la {} sigue sin pagarse", f.id))
-            .unwrap_or_default();
+        let cierre = match (nivel, vencidas.first()) {
+            (Nivel::Completo, Some(f)) => format!(" y la {} sigue sin pagarse", f.id),
+            (Nivel::SoloResumen, Some(_)) => " y sigue sin pagarse".to_string(),
+            _ => String::new(),
+        };
         Some(format!(
             "{} prometió pagar «{p}» el {}{cierre}",
             cli.contacto,
@@ -998,6 +1139,7 @@ fn problemas_abiertos(
     hist: &[&Registro],
     plazo: Option<(&Registro, Fecha)>,
     vencidas: &[&Factura],
+    nivel: Nivel,
     subida: Option<(&Decision, u8)>,
     hoy: Fecha,
 ) -> Vec<String> {
@@ -1015,14 +1157,23 @@ fn problemas_abiertos(
             dias_texto(falta)
         )
     });
-    let de_cartera = vencidas.iter().map(|f| {
-        format!(
-            "La {} lleva {} vencida ({})",
-            f.id,
-            dias_texto(dias_vencida(f, hoy)),
-            pesos(f.monto)
-        )
-    });
+    let de_cartera: Vec<String> = match nivel {
+        Nivel::Completo => vencidas
+            .iter()
+            .map(|f| {
+                format!(
+                    "La {} lleva {} vencida ({})",
+                    f.id,
+                    dias_texto(dias_vencida(f, hoy)),
+                    pesos(f.monto)
+                )
+            })
+            .collect(),
+        Nivel::SoloResumen if !vencidas.is_empty() => {
+            vec![format!("Saldo vencido: {}", pesos(total(vencidas)))]
+        }
+        _ => Vec::new(),
+    };
     let del_comite = subida.map(|(d, pct)| {
         format!(
             "El comité decidió subir {pct} % el precio del café desde enero ({}): conviene cerrar antes de que suba",
@@ -1050,14 +1201,18 @@ fn que_proponer(
     cli: &Cliente,
     plazo: Option<(&Registro, Fecha)>,
     vencidas: &[&Factura],
+    nivel: Nivel,
     sin_pedidos: bool,
     hoy: Fecha,
 ) -> Vec<String> {
     match cli.etapa {
-        Etapa::Ganado if !vencidas.is_empty() => vec![format!(
-            "Cobrar {} antes de hablar de descuentos",
-            nombres_facturas(vencidas)
-        )],
+        Etapa::Ganado if !vencidas.is_empty() => {
+            let que = match nivel {
+                Nivel::Completo => nombres_facturas(vencidas),
+                _ => "el saldo vencido".to_string(),
+            };
+            vec![format!("Cobrar {que} antes de hablar de descuentos")]
+        }
         Etapa::Ganado if sin_pedidos => {
             vec!["Confirmar con Diego que el primer despacho salga a tiempo".to_string()]
         }
@@ -1362,6 +1517,8 @@ fn borrador_descuento(
 
 struct Consulta<'a> {
     texto: &'a str,
+    /// Cuánto de la cartera de Finanzas puede leer Ventas.
+    cartera: Nivel,
     norm: String,
     tokens: Vec<String>,
     cliente: Option<&'a Cliente>,
@@ -1407,10 +1564,14 @@ const INTENCIONES: [Intencion; 9] = [
     intencion_estado,
 ];
 
-pub fn preguntar(c: &Corpus, texto: &str, hoy: Fecha) -> Respuesta {
+/// Responde una pregunta con lo que hay en el cerebro. Las respuestas que se apoyan en la cartera de
+/// Finanzas dependen de `reglas`: sin permiso se explica y se deriva, con un resumen solo hay el
+/// total vencido.
+pub fn preguntar(c: &Corpus, texto: &str, hoy: Fecha, reglas: &[ReglaCompartir]) -> Respuesta {
     let norm = normalizar(texto);
     let consulta = Consulta {
         texto,
+        cartera: nivel_cartera(reglas),
         tokens: norm.split_whitespace().map(str::to_string).collect(),
         cliente: detectar_cliente(c, &norm),
         norm,
@@ -1604,7 +1765,7 @@ fn intencion_sin_respuesta(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Respu
     if !q.dice(&patrones) {
         return None;
     }
-    let frios = clientes_enfriandose(c, hoy, DIAS_FRIO);
+    let frios = clientes_frios(c, hoy, DIAS_FRIO);
     if frios.is_empty() {
         return Some(q.respuesta(
             "Clientes sin respuesta",
@@ -1715,7 +1876,44 @@ fn intencion_deuda(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Respuesta> {
     }
 }
 
+/// Lo que se responde de la cartera cuando Finanzas todavía no la comparte.
+fn respuesta_sin_cartera(q: &Consulta, titulo: &str) -> Respuesta {
+    Respuesta {
+        derivar_a: Some(DERIVAR_CARTERA.to_string()),
+        ..q.respuesta(titulo, TEXTO_SIN_CARTERA.to_string())
+    }
+}
+
 fn respuesta_deuda(c: &Corpus, q: &Consulta, cli: &Cliente, hoy: Fecha) -> Respuesta {
+    match q.cartera {
+        Nivel::Nunca => respuesta_sin_cartera(q, &cli.nombre),
+        Nivel::SoloResumen => resumen_deuda(c, q, cli, hoy),
+        Nivel::Completo => detalle_deuda(c, q, cli, hoy),
+    }
+}
+
+/// Con un resumen de la cartera solo se sabe el total vencido.
+fn resumen_deuda(c: &Corpus, q: &Consulta, cli: &Cliente, hoy: Fecha) -> Respuesta {
+    let vencidas = facturas_vencidas(c, &cli.id, hoy);
+    let cuerpo = if vencidas.is_empty() {
+        format!(
+            "Finanzas comparte solo un resumen: {} no tiene saldo vencido.",
+            cli.nombre
+        )
+    } else {
+        format!(
+            "Finanzas comparte solo un resumen: {} tiene {} vencidos.",
+            cli.nombre,
+            pesos(total(&vencidas))
+        )
+    };
+    Respuesta {
+        fuentes: cita_cartera(c, q.cartera, "").into_iter().collect(),
+        ..q.respuesta(&cli.nombre, cuerpo)
+    }
+}
+
+fn detalle_deuda(c: &Corpus, q: &Consulta, cli: &Cliente, hoy: Fecha) -> Respuesta {
     let abiertas = facturas_abiertas(c, &cli.id);
     let mut fuentes: Vec<Cita> = hoja_cartera(c)
         .map(|r| cita(r, "Hoja de cartera"))
@@ -1773,6 +1971,9 @@ fn respuesta_deuda(c: &Corpus, q: &Consulta, cli: &Cliente, hoy: Fecha) -> Respu
 }
 
 fn respuesta_cartera_general(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Respuesta> {
+    if q.cartera == Nivel::Nunca {
+        return Some(respuesta_sin_cartera(q, "Cartera"));
+    }
     let deudores: Vec<(&Cliente, Vec<&Factura>)> = c
         .clientes
         .iter()
@@ -1784,7 +1985,23 @@ fn respuesta_cartera_general(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Res
         .iter()
         .flat_map(|(_, fs)| fs.iter().copied())
         .collect();
-    let vencidas = todas.iter().filter(|f| dias_vencida(f, hoy) > 0).count();
+    let vencidas: Vec<&Factura> = todas
+        .iter()
+        .copied()
+        .filter(|f| dias_vencida(f, hoy) > 0)
+        .collect();
+    if q.cartera == Nivel::SoloResumen {
+        return Some(Respuesta {
+            fuentes: cita_cartera(c, q.cartera, "").into_iter().collect(),
+            ..q.respuesta(
+                "Cartera",
+                format!(
+                    "Finanzas comparte solo un resumen: hay {} vencidos.",
+                    pesos(total(&vencidas))
+                ),
+            )
+        });
+    }
     Some(Respuesta {
         items: deudores
             .iter()
@@ -1801,9 +2018,10 @@ fn respuesta_cartera_general(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Res
         ..q.respuesta(
             "Cartera",
             format!(
-                "Hay {} abiertas por {}, de las cuales {vencidas} están vencidas.",
+                "Hay {} abiertas por {}, de las cuales {} están vencidas.",
                 cantidad_facturas(todas.len()),
-                pesos(total(&todas))
+                pesos(total(&todas)),
+                vencidas.len()
             ),
         )
     })
@@ -1864,13 +2082,20 @@ fn intencion_estado(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Respuesta> {
             dias_texto(r.fecha.dias_hasta(hoy))
         )
     });
-    let deuda = (!abiertas.is_empty()).then(|| {
-        format!(
-            "Debe {}: {}",
-            pesos(total(&abiertas)),
-            frase_facturas(&abiertas, hoy)
-        )
-    });
+    let deuda = match q.cartera {
+        Nivel::Nunca => None,
+        Nivel::SoloResumen => {
+            let vencidas = facturas_vencidas(c, &cli.id, hoy);
+            (!vencidas.is_empty()).then(|| format!("Saldo vencido: {}", pesos(total(&vencidas))))
+        }
+        Nivel::Completo => (!abiertas.is_empty()).then(|| {
+            format!(
+                "Debe {}: {}",
+                pesos(total(&abiertas)),
+                frase_facturas(&abiertas, hoy)
+            )
+        }),
+    };
     let items: Vec<String> =
         std::iter::once(format!("Contacto: {}, {}", cli.contacto, cli.contacto_rol))
             .chain(ultimo)
@@ -1884,19 +2109,25 @@ fn intencion_estado(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Respuesta> {
         .map(|r| cita(r, &r.titulo))
         .collect();
     if !abiertas.is_empty() {
-        fuentes.extend(hoja_cartera(c).map(|r| cita(r, "Hoja de cartera")));
+        fuentes.extend(cita_cartera(c, q.cartera, "Hoja de cartera"));
     }
     let frase_plazo = plazo.map(|p| format!(" {p}.")).unwrap_or_default();
+    // Un cliente ganado no tiene una oportunidad abierta: su valor puede coincidir con lo que debe
+    // (en Andina pasa con Café Altura), así que sin la cartera completa no se muestra.
+    let oportunidad = if cli.etapa == Etapa::Ganado && q.cartera != Nivel::Completo {
+        String::new()
+    } else {
+        format!(" con una oportunidad de {}", pesos(cli.valor))
+    };
     Some(Respuesta {
         items,
         fuentes,
         ..q.respuesta(
             &cli.nombre,
             format!(
-                "{} está en {} con una oportunidad de {}.{frase_plazo}",
+                "{} está en {}{oportunidad}.{frase_plazo}",
                 cli.nombre,
-                etapa_texto(cli.etapa),
-                pesos(cli.valor)
+                etapa_texto(cli.etapa)
             ),
         )
     })
@@ -2028,15 +2259,17 @@ fn hilos_de(c: &Corpus, r: &Registro) -> Vec<(String, String)> {
 }
 
 /// Lo que espera el sí de Sofía en su Home: borradores de Truffle y pedidos a otras áreas.
-pub fn bandeja(c: &Corpus, hoy: Fecha) -> Vec<Accion> {
-    let de_hallazgos = hallazgos_primer_dia(c, hoy)
+/// Los que tocan la cartera de Finanzas dependen de `reglas`.
+pub fn bandeja(c: &Corpus, hoy: Fecha, reglas: &[ReglaCompartir]) -> Vec<Accion> {
+    let nivel = nivel_cartera(reglas);
+    let de_hallazgos = hallazgos_primer_dia(c, hoy, reglas)
         .into_iter()
         .filter_map(|h| h.accion);
     let pedidos = c
         .clientes
         .iter()
-        .filter_map(|cli| pedido_a_martin(c, cli, hoy));
-    let de_frios = clientes_enfriandose(c, hoy, DIAS_FRIO)
+        .filter_map(|cli| pedido_a_martin(c, cli, hoy, nivel));
+    let de_frios = clientes_frios(c, hoy, DIAS_FRIO)
         .into_iter()
         .map(|f| f.borrador);
     sin_repetidos(de_hallazgos.chain(pedidos).chain(de_frios).collect(), |a| {
@@ -2066,6 +2299,24 @@ mod tests {
             por_que: "prueba".to_string(),
             revisa: "Amanita".to_string(),
         }]
+    }
+
+    // Las pruebas de abajo describen el comportamiento con la cartera completa; las de otros niveles
+    // viven en `cartera_por_nivel`.
+    fn preguntar(c: &Corpus, texto: &str, hoy: Fecha) -> Respuesta {
+        super::preguntar(c, texto, hoy, &regla_cartera(Nivel::Completo))
+    }
+    fn bandeja(c: &Corpus, hoy: Fecha) -> Vec<Accion> {
+        super::bandeja(c, hoy, &regla_cartera(Nivel::Completo))
+    }
+    fn preparar_visita(c: &Corpus, id: &str, hoy: Fecha) -> Option<Brief> {
+        super::preparar_visita(c, id, hoy, &regla_cartera(Nivel::Completo))
+    }
+    fn hallazgos_primer_dia(c: &Corpus, hoy: Fecha) -> Vec<Hallazgo> {
+        super::hallazgos_primer_dia(c, hoy, &regla_cartera(Nivel::Completo))
+    }
+    fn clientes_enfriandose(c: &Corpus, hoy: Fecha, dias_minimos: i64) -> Vec<ClienteFrio> {
+        super::clientes_enfriandose(c, hoy, dias_minimos, &regla_cartera(Nivel::Completo))
     }
 
     fn ids(frios: &[ClienteFrio]) -> Vec<&str> {
@@ -2687,5 +2938,297 @@ mod tests {
         let brasa = preparar_visita(&c, "brasa", HOY).expect("brief");
         assert_eq!(brasa.cliente.etapa, Etapa::Ganado);
         assert!(brasa.ultimo_pedido.is_none());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cartera de Finanzas: lo que Ventas ve depende de las reglas de permisos (A13)
+
+#[cfg(test)]
+mod cartera_por_nivel {
+    use super::*;
+    use crate::corpus::andina;
+    use crate::fecha::HOY;
+    use crate::model::EstadoRegla;
+    use crate::permisos::{aprobar, reglas_propuestas};
+
+    const MONTOS: [&str; 3] = ["$18.400.000", "$7.900.000", "$10.500.000"];
+    const PREGUNTAS: [&str; 9] = [
+        "¿Cuánto nos debe Café Altura?",
+        "¿Cuánto nos deben los clientes?",
+        "¿Qué clientes tienen cartera vencida?",
+        "cuánto debe Martín Rey",
+        "¿Cómo va Café Altura?",
+        "¿Cómo va Hotel Casa Verde?",
+        "facturas de Café Altura",
+        "¿Qué clientes no han respondido?",
+        "¿Qué decidimos sobre el precio del café?",
+    ];
+
+    fn con_nivel(nivel: Nivel) -> Vec<ReglaCompartir> {
+        vec![ReglaCompartir {
+            id: "fin-ventas-cartera".to_string(),
+            de: Area::Finanzas,
+            a: Area::Ventas,
+            dato: "Cartera por cliente".to_string(),
+            nivel,
+            dueno_id: "martin".to_string(),
+            estado: EstadoRegla::Aprobada,
+            por_que: "prueba".to_string(),
+            revisa: "Amanita".to_string(),
+        }]
+    }
+
+    fn v_preguntar(c: &Corpus, t: &str, reglas: &[ReglaCompartir]) -> Respuesta {
+        preguntar(c, t, HOY, reglas)
+    }
+    fn v_bandeja(c: &Corpus, reglas: &[ReglaCompartir]) -> Vec<Accion> {
+        bandeja(c, HOY, reglas)
+    }
+    fn v_visita(c: &Corpus, id: &str, reglas: &[ReglaCompartir]) -> Option<Brief> {
+        preparar_visita(c, id, HOY, reglas)
+    }
+    fn v_hallazgos(c: &Corpus, reglas: &[ReglaCompartir]) -> Vec<Hallazgo> {
+        hallazgos_primer_dia(c, HOY, reglas)
+    }
+
+    /// Todo lo que el motor le muestra a Ventas, en texto de depuracion para buscar fugas.
+    fn salidas(c: &Corpus, reglas: &[ReglaCompartir]) -> Vec<String> {
+        let mut v = vec![
+            format!("{:?}", v_hallazgos(c, reglas)),
+            format!("{:?}", clientes_enfriandose(c, HOY, 0, reglas)),
+            format!("{:?}", v_bandeja(c, reglas)),
+        ];
+        for cli in &c.clientes {
+            v.push(format!("{:?}", v_visita(c, &cli.id, reglas)));
+        }
+        for p in PREGUNTAS
+            .iter()
+            .copied()
+            .chain(["¿Qué decidimos sobre el precio del café?"])
+        {
+            v.push(format!("{:?}", v_preguntar(c, p, reglas)));
+        }
+        for p in preguntas_sugeridas() {
+            v.push(format!("{:?}", v_preguntar(c, &p, reglas)));
+        }
+        v
+    }
+
+    fn sin_cartera(texto: &str) -> bool {
+        !texto.contains("FAC-")
+            && !texto.contains("Hoja de cartera")
+            && MONTOS.iter().all(|m| !texto.contains(m))
+    }
+
+    fn accion<'a>(acciones: &'a [Accion], id: &str) -> Option<&'a Accion> {
+        acciones.iter().find(|a| a.id == id)
+    }
+
+    #[test]
+    fn sin_reglas_o_en_nunca_nada_muestra_la_cartera() {
+        let c = andina();
+        let juegos: [Vec<ReglaCompartir>; 4] = [
+            Vec::new(),
+            reglas_propuestas(),
+            con_nivel(Nivel::Nunca),
+            vec![ReglaCompartir {
+                estado: EstadoRegla::Rechazada,
+                ..con_nivel(Nivel::Completo).remove(0)
+            }],
+        ];
+        for reglas in &juegos {
+            for texto in salidas(&c, reglas) {
+                assert!(sin_cartera(&texto), "fuga de cartera: {texto}");
+            }
+        }
+    }
+
+    #[test]
+    fn en_nunca_la_deuda_se_explica_y_se_deriva_sin_montos() {
+        let c = andina();
+        for reglas in [Vec::new(), con_nivel(Nivel::Nunca)] {
+            for p in [
+                "¿Cuánto nos debe Café Altura?",
+                "¿Cuánto nos deben los clientes?",
+            ] {
+                let r = v_preguntar(&c, p, &reglas);
+                assert_eq!(r.cuerpo, TEXTO_SIN_CARTERA, "{p}");
+                assert!(r.items.is_empty() && r.fuentes.is_empty() && r.acciones.is_empty());
+                assert_eq!(r.derivar_a.as_deref(), Some("Reishi"), "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn en_nunca_la_bandeja_omite_el_recordatorio_y_el_pedido_no_lleva_factura() {
+        let c = andina();
+        for reglas in [Vec::new(), con_nivel(Nivel::Nunca)] {
+            let b = v_bandeja(&c, &reglas);
+            assert!(accion(&b, "acc-recordatorio-cafe-altura").is_none());
+            let pedido =
+                accion(&b, "acc-pedido-martin-cafe-altura").expect("el pedido a Martín sigue");
+            assert_eq!(pedido.requiere_si_de.as_deref(), Some("martin"));
+            let texto = format!("{} {}", pedido.asunto, pedido.cuerpo);
+            for malo in ["FAC-", "días", "vencid", "$"] {
+                assert!(!texto.contains(malo), "{malo} en {texto}");
+            }
+            assert!(
+                texto.contains("Café Altura") && texto.contains("8 %"),
+                "{texto}"
+            );
+        }
+    }
+
+    #[test]
+    fn en_nunca_la_visita_a_cafe_altura_no_menciona_facturas() {
+        let c = andina();
+        for reglas in [Vec::new(), con_nivel(Nivel::Nunca)] {
+            let b = v_visita(&c, "cafe-altura", &reglas).expect("brief");
+            let lineas: Vec<&String> = b
+                .promesas
+                .iter()
+                .chain(&b.problemas_abiertos)
+                .chain(&b.que_proponer)
+                .collect();
+            assert!(!lineas.is_empty());
+            for l in lineas {
+                assert!(
+                    !l.contains("FAC-") && !l.contains("vencid") && !l.contains("Cobrar"),
+                    "{l}"
+                );
+            }
+            assert!(b.fuentes.iter().all(|f| !f.ubicacion.contains("Finanzas")));
+        }
+    }
+
+    #[test]
+    fn en_nunca_el_hallazgo_de_descuento_sigue_pero_sin_cartera() {
+        let c = andina();
+        let hs = v_hallazgos(&c, &con_nivel(Nivel::Nunca));
+        assert_eq!(hs.len(), 3);
+        let h = hs
+            .iter()
+            .find(|h| h.id == "h-descuento-cafe-altura")
+            .expect("hallazgo");
+        assert_eq!(h.detalle, TEXTO_SIN_CARTERA);
+        assert!(
+            h.titulo.contains("8 %") && !h.titulo.contains("debe"),
+            "{}",
+            h.titulo
+        );
+        assert!(h.accion.is_none());
+    }
+
+    #[test]
+    fn en_solo_resumen_aparece_solo_el_total_vencido() {
+        let c = andina();
+        let reglas = con_nivel(Nivel::SoloResumen);
+        let prohibidos = [
+            "FAC-",
+            "$18.400.000",
+            "$10.500.000",
+            "13 días",
+            "28 de noviembre",
+        ];
+        let r = v_preguntar(&c, "¿Cuánto nos debe Café Altura?", &reglas);
+        let b = v_bandeja(&c, &reglas);
+        let visita = v_visita(&c, "cafe-altura", &reglas).expect("brief");
+        let hs = v_hallazgos(&c, &reglas);
+        let general = v_preguntar(&c, "¿Cuánto nos deben los clientes?", &reglas);
+        let estado = v_preguntar(&c, "¿Cómo va Café Altura?", &reglas);
+        let trozos = [
+            format!("{r:?}"),
+            format!("{b:?}"),
+            format!("{visita:?}"),
+            format!("{hs:?}"),
+            format!("{general:?}"),
+            format!("{estado:?}"),
+        ];
+        for t in &trozos {
+            for malo in prohibidos {
+                assert!(!t.contains(malo), "{malo} en {t}");
+            }
+        }
+        assert!(
+            r.cuerpo.contains("$7.900.000") && r.items.is_empty(),
+            "{}",
+            r.cuerpo
+        );
+        assert!(general.cuerpo.contains("$7.900.000") && general.items.is_empty());
+        assert!(estado.items.iter().any(|i| i.contains("$7.900.000")));
+        let pedido = accion(&b, "acc-pedido-martin-cafe-altura").expect("pedido");
+        assert!(pedido.cuerpo.contains("$7.900.000"), "{}", pedido.cuerpo);
+        let recordatorio = accion(&b, "acc-recordatorio-cafe-altura").expect("recordatorio");
+        assert!(recordatorio.cuerpo.contains("$7.900.000"));
+        assert!(
+            visita
+                .problemas_abiertos
+                .iter()
+                .any(|l| l.contains("$7.900.000"))
+        );
+        assert!(hs.iter().any(|h| h.titulo.contains("$7.900.000")));
+    }
+
+    #[test]
+    fn el_estado_de_un_cliente_no_trae_la_cartera_sin_permiso() {
+        let c = andina();
+        for reglas in [Vec::new(), con_nivel(Nivel::Nunca)] {
+            let r = v_preguntar(&c, "¿Cómo va Café Altura?", &reglas);
+            let texto = format!("{r:?}");
+            assert!(sin_cartera(&texto), "{texto}");
+            assert!(
+                !texto.contains("Debe") && !texto.contains("Saldo vencido"),
+                "{texto}"
+            );
+        }
+        // Casa Verde no es cartera: su oportunidad abierta se sigue mostrando.
+        let casa = v_preguntar(&c, "¿Cómo va Hotel Casa Verde?", &[]);
+        assert!(casa.cuerpo.contains("oportunidad de"), "{}", casa.cuerpo);
+        // Con la cartera completa, el estado de Café Altura queda como hoy.
+        let completo = v_preguntar(&c, "¿Cómo va Café Altura?", &con_nivel(Nivel::Completo));
+        assert!(
+            completo.cuerpo.contains("oportunidad de $12.600.000"),
+            "{}",
+            completo.cuerpo
+        );
+    }
+
+    #[test]
+    fn en_completo_todo_sigue_como_hoy() {
+        let c = andina();
+        let reglas = con_nivel(Nivel::Completo);
+        let r = v_preguntar(&c, "¿Cuánto nos debe Café Altura?", &reglas);
+        assert!(r.cuerpo.contains("$18.400.000") && r.cuerpo.contains("FAC-1019"));
+        assert_eq!(r.items.len(), 2);
+        assert!(r.fuentes.iter().any(|f| f.detalle == "Hoja de cartera"));
+        let b = v_bandeja(&c, &reglas);
+        let recordatorio = accion(&b, "acc-recordatorio-cafe-altura").expect("recordatorio");
+        assert!(recordatorio.cuerpo.contains("FAC-1019"));
+        let pedido = accion(&b, "acc-pedido-martin-cafe-altura").expect("pedido");
+        assert!(
+            pedido.cuerpo.contains("la FAC-1019 lleva 13 días vencida"),
+            "{}",
+            pedido.cuerpo
+        );
+        let visita = v_visita(&c, "cafe-altura", &reglas).expect("brief");
+        assert!(
+            visita
+                .promesas
+                .iter()
+                .any(|p| p.contains("la FAC-1019 sigue sin pagarse"))
+        );
+        let hs = v_hallazgos(&c, &reglas);
+        assert!(hs.iter().any(|h| h.titulo.contains("$18.400.000")));
+    }
+
+    #[test]
+    fn al_aprobar_la_cartera_vuelve_el_detalle() {
+        let c = andina();
+        let antes = v_preguntar(&c, "¿Cuánto nos debe Café Altura?", &reglas_propuestas());
+        assert_eq!(antes.cuerpo, TEXTO_SIN_CARTERA);
+        let aprobadas = aprobar(&reglas_propuestas(), "fin-ventas-cartera");
+        let despues = v_preguntar(&c, "¿Cuánto nos debe Café Altura?", &aprobadas);
+        assert!(despues.cuerpo.contains("$18.400.000"));
     }
 }

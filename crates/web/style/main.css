@@ -164,7 +164,7 @@ button { font: inherit; color: inherit; }
 .texto { color: var(--tinta); margin: 0; }
 .texto-2 { color: var(--tinta-2); margin: 0; }
 .texto-3 { color: var(--tinta-3); font-size: 13px; margin: 0; }
-.etiqueta { font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--acento); font-weight: 500; }
+.etiqueta { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--acento); font-weight: 500; }
 .mono { font-family: var(--mono); font-size: 13px; }
 .cifra { font-family: var(--serif); font-size: 44px; line-height: 1; color: var(--cifra); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 
@@ -225,7 +225,8 @@ button { font: inherit; color: inherit; }
 /* Fuentes */
 .fuentes { display: flex; flex-direction: column; gap: 6px; }
 .chip-fuente { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--tinta-2); padding: 6px 10px; border-radius: 10px; background: var(--relleno); border: 1px solid var(--linea); max-width: 100%; }
-.chip-fuente .mono { font-size: 11.5px; color: var(--tinta-3); }
+.chip-fuente .mono { font-size: 12px; color: var(--tinta-3); }
+@media (max-width: 720px) { .chip-fuente { flex-wrap: wrap; row-gap: 2px; } }
 
 /* Avatar y agentes */
 .avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; flex: none; background: var(--relleno-2); color: var(--tinta); border: 1px solid var(--linea); }
@@ -257,7 +258,7 @@ button { font: inherit; color: inherit; }
 .opcion:active { transform: scale(0.97); }
 .opcion[aria-pressed="true"] { background: var(--acento-suave); border-color: var(--acento-borde); }
 .entrada { display: flex; gap: 8px; padding: 6px; border-radius: 18px; }
-.entrada input, .entrada textarea { flex: 1; background: transparent; border: 0; outline: 0; color: var(--tinta); font: inherit; padding: 8px 10px; resize: none; }
+.entrada input, .entrada textarea { flex: 1; min-width: 0; text-overflow: ellipsis; background: transparent; border: 0; outline: 0; color: var(--tinta); font: inherit; padding: 8px 10px; resize: none; }
 .entrada input::placeholder, .entrada textarea::placeholder { color: var(--tinta-3); }
 .progreso { height: 4px; border-radius: 4px; background: var(--relleno-2); overflow: hidden; }
 .progreso > span { display: block; height: 100%; background: var(--acento); transition: width 400ms var(--ease); }
@@ -420,4 +421,11 @@ details > summary { min-height: 44px; cursor: pointer; }
 /* En teléfono el menú de fondo se ancla a la pantalla, no al botón, para no salirse por la izquierda */
 @media (max-width: 720px) {
   .menu-fondo { position: fixed; top: 76px; left: 12px; right: 12px; width: auto; transform-origin: top center; }
+}
+
+/* W7: al pasar de pregunta la tarjeta se centra; el margen inferior deja sitio a la barra flotante
+   del teléfono (unos 72 px más la zona segura) para que Continuar y Saltar nunca queden debajo. */
+.entrevista-pregunta { scroll-margin-top: 96px; }
+@media (max-width: 860px) {
+  .entrevista-pregunta { scroll-margin-bottom: calc(72px + env(safe-area-inset-bottom) + 16px); }
 }

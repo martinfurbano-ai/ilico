@@ -177,8 +177,19 @@ pub fn rechazar(reglas: &[ReglaCompartir], id: &str) -> Vec<ReglaCompartir> {
     con_estado(reglas, id, EstadoRegla::Rechazada)
 }
 
+/// Que tan restrictivo es un nivel: mientras mas alto, menos se comparte.
+fn restriccion(n: Nivel) -> u8 {
+    match n {
+        Nivel::Completo => 0,
+        Nivel::SoloResumen => 1,
+        Nivel::Nunca => 2,
+    }
+}
+
 /// Cuanto puede ver el area `a` de este dato del area `de`. El dato se empareja sin tildes
-/// ni mayusculas y por contiene (en cualquier sentido). Sin regla aprobada, es Nunca.
+/// ni mayusculas y por contiene (en cualquier sentido). Solo cuentan las reglas aprobadas: una
+/// propuesta o una rechazada no tapa a una aprobada. Si varias aprobadas coinciden, gana la mas
+/// restrictiva. Sin regla aprobada, es Nunca.
 pub fn nivel_para(reglas: &[ReglaCompartir], de: Area, a: Area, dato: &str) -> Nivel {
     let buscado = normalizar(dato.trim());
     if buscado.is_empty() {
@@ -186,14 +197,16 @@ pub fn nivel_para(reglas: &[ReglaCompartir], de: Area, a: Area, dato: &str) -> N
     }
     reglas
         .iter()
-        .find(|r| {
+        .filter(|r| r.estado == EstadoRegla::Aprobada)
+        .filter(|r| {
             let dato_regla = normalizar(&r.dato);
             r.de == de
                 && r.a == a
                 && (dato_regla.contains(&buscado) || buscado.contains(&dato_regla))
         })
-        .filter(|r| r.estado == EstadoRegla::Aprobada)
-        .map_or(Nivel::Nunca, |r| r.nivel)
+        .map(|r| r.nivel)
+        .max_by_key(|n| restriccion(*n))
+        .unwrap_or(Nivel::Nunca)
 }
 
 fn que_hizo_lectura(r: &ReglaCompartir) -> String {
@@ -451,6 +464,92 @@ mod tests {
             nivel_para(&[], Area::Finanzas, Area::Ventas, "cartera"),
             Nivel::Nunca
         );
+    }
+
+    #[test]
+    fn nivel_para_ignora_lo_no_aprobado_antes_de_buscar() {
+        let regla = |id: &str, dato: &str, nivel, estado| ReglaCompartir {
+            id: id.to_string(),
+            de: Area::Finanzas,
+            a: Area::Ventas,
+            dato: dato.to_string(),
+            nivel,
+            dueno_id: "martin".to_string(),
+            estado,
+            por_que: "prueba".to_string(),
+            revisa: "Amanita".to_string(),
+        };
+        // Una regla rechazada que aparece primero no tapa a la aprobada.
+        let reglas = vec![
+            regla(
+                "a",
+                "Cartera por cliente",
+                Nivel::Nunca,
+                EstadoRegla::Rechazada,
+            ),
+            regla("b", "Cartera", Nivel::SoloResumen, EstadoRegla::Aprobada),
+        ];
+        assert_eq!(
+            nivel_para(&reglas, Area::Finanzas, Area::Ventas, "cartera"),
+            Nivel::SoloResumen
+        );
+        // Una propuesta tampoco tapa a la aprobada.
+        let reglas = vec![
+            regla(
+                "a",
+                "Cartera por cliente",
+                Nivel::Nunca,
+                EstadoRegla::Propuesta,
+            ),
+            regla("b", "Cartera", Nivel::Completo, EstadoRegla::Aprobada),
+        ];
+        assert_eq!(
+            nivel_para(&reglas, Area::Finanzas, Area::Ventas, "cartera"),
+            Nivel::Completo
+        );
+    }
+
+    #[test]
+    fn nivel_para_con_varias_aprobadas_toma_la_mas_restrictiva() {
+        let regla = |id: &str, nivel| ReglaCompartir {
+            id: id.to_string(),
+            de: Area::Finanzas,
+            a: Area::Ventas,
+            dato: "Cartera por cliente".to_string(),
+            nivel,
+            dueno_id: "martin".to_string(),
+            estado: EstadoRegla::Aprobada,
+            por_que: "prueba".to_string(),
+            revisa: "Amanita".to_string(),
+        };
+        let casos = [
+            (
+                vec![Nivel::Completo, Nivel::SoloResumen],
+                Nivel::SoloResumen,
+            ),
+            (
+                vec![Nivel::SoloResumen, Nivel::Completo],
+                Nivel::SoloResumen,
+            ),
+            (
+                vec![Nivel::Completo, Nivel::Nunca, Nivel::SoloResumen],
+                Nivel::Nunca,
+            ),
+            (vec![Nivel::Nunca, Nivel::Completo], Nivel::Nunca),
+            (vec![Nivel::Completo, Nivel::Completo], Nivel::Completo),
+        ];
+        for (niveles, esperado) in casos {
+            let reglas: Vec<ReglaCompartir> = niveles
+                .iter()
+                .enumerate()
+                .map(|(i, n)| regla(&format!("r{i}"), *n))
+                .collect();
+            assert_eq!(
+                nivel_para(&reglas, Area::Finanzas, Area::Ventas, "cartera"),
+                esperado,
+                "{niveles:?}"
+            );
+        }
     }
 
     #[test]

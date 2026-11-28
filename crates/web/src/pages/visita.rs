@@ -9,7 +9,8 @@ use leptos_meta::Title;
 use leptos_router::{components::A, hooks::use_params_map};
 use memoria::fecha::{Fecha, HOY};
 use memoria::model::{
-    Accion, Brief, Cliente, Corpus, Etapa, Fuente, Hallazgo, Pedido, TipoAccion, Tono,
+    Accion, Brief, Cliente, Corpus, Etapa, Fuente, Hallazgo, Pedido, ReglaCompartir, TipoAccion,
+    Tono,
 };
 use memoria::motor::{hallazgos_primer_dia, preparar_visita};
 
@@ -36,9 +37,13 @@ struct DatosVisita {
     borrador: Accion,
 }
 
-fn datos_visita(corpus: &Corpus, cliente_id: &str) -> Option<DatosVisita> {
-    let brief = preparar_visita(corpus, cliente_id, HOY)?;
-    let hallazgos = hallazgos_del_cliente(&hallazgos_primer_dia(corpus, HOY), cliente_id);
+fn datos_visita(
+    corpus: &Corpus,
+    cliente_id: &str,
+    reglas: &[ReglaCompartir],
+) -> Option<DatosVisita> {
+    let brief = preparar_visita(corpus, cliente_id, HOY, reglas)?;
+    let hallazgos = hallazgos_del_cliente(&hallazgos_primer_dia(corpus, HOY, reglas), cliente_id);
     let borrador = elegir_borrador(&hallazgos, &brief);
     Some(DatosVisita {
         brief,
@@ -143,7 +148,10 @@ pub fn Visita() -> impl IntoView {
     let listo = usar_listo();
     let datos = Memo::new(move |_| {
         let id = params.read().get("cliente").unwrap_or_default();
-        estado.corpus.with_value(|c| datos_visita(c, &id))
+        // Lee las reglas dentro del memo: si Martín aprueba la cartera en Permisos, la visita cambia.
+        estado
+            .corpus
+            .with_value(|c| estado.reglas.with(|r| datos_visita(c, &id, r)))
     });
     view! {
         <AppShell>
@@ -512,5 +520,22 @@ mod pruebas {
         for patron in [["rg", "b("], ["hs", "l("]] {
             assert!(!fuente.contains(&patron.concat()));
         }
+    }
+
+    #[test]
+    fn la_visita_a_cafe_altura_sigue_las_reglas_de_cartera() {
+        use memoria::corpus::andina;
+        use memoria::permisos::{aprobar, reglas_propuestas};
+        let c = andina();
+        let sin = datos_visita(&c, "cafe-altura", &reglas_propuestas()).expect("datos");
+        let texto = format!("{sin:?}");
+        assert!(
+            !texto.contains("FAC-") && !texto.contains("Hoja de cartera"),
+            "{texto}"
+        );
+        assert!(!sin.borrador.cuerpo.trim().is_empty());
+        let aprobadas = aprobar(&reglas_propuestas(), "fin-ventas-cartera");
+        let con = datos_visita(&c, "cafe-altura", &aprobadas).expect("datos");
+        assert!(format!("{con:?}").contains("FAC-1019"));
     }
 }

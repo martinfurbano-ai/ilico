@@ -54,7 +54,7 @@ pub fn SeccionArchivos() -> impl IntoView {
             <h2 class="titulo-l" id="titulo-archivos">"Lo que se guardó en tu cerebro"</h2>
             <div class="tarjeta subir">
                 <p class="texto">
-                    "Son archivos de texto en formato markdown. Cualquier IA, como AI Brain Starter, puede leerlos."
+                    "Son archivos de texto simple, ordenados como los lee un segundo cerebro. Cualquier IA puede abrirlos."
                 </p>
                 <p class="texto-3">
                     {move || format!("{} archivos. Se actualizan con tus permisos y tus respuestas.", archivos.with(Vec::len))}

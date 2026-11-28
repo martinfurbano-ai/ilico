@@ -35,11 +35,11 @@ pub struct ReglaCompartir { pub id: String, pub de: Area, pub a: Area, pub dato:
 pub fn andina() -> Corpus
 
 ## crates/memoria/src/motor.rs (todas puras; reciben &Corpus y devuelven datos nuevos)
-pub fn hallazgos_primer_dia(c: &Corpus, hoy: Fecha) -> Vec<Hallazgo>
-pub fn clientes_enfriandose(c: &Corpus, hoy: Fecha, dias_minimos: i64) -> Vec<ClienteFrio>
-pub fn preparar_visita(c: &Corpus, cliente_id: &str, hoy: Fecha) -> Option<Brief>
+pub fn hallazgos_primer_dia(c: &Corpus, hoy: Fecha, reglas: &[ReglaCompartir]) -> Vec<Hallazgo>
+pub fn clientes_enfriandose(c: &Corpus, hoy: Fecha, dias_minimos: i64, reglas: &[ReglaCompartir]) -> Vec<ClienteFrio>  // hoy no usa cartera: reglas no cambia el resultado (lo vigila una prueba)
+pub fn preparar_visita(c: &Corpus, cliente_id: &str, hoy: Fecha, reglas: &[ReglaCompartir]) -> Option<Brief>
 pub fn evaluar_descuento(c: &Corpus, cliente_id: &str, pct: u8, hoy: Fecha, reglas: &[ReglaCompartir]) -> Option<DecisionDescuento>
-pub fn preguntar(c: &Corpus, texto: &str, hoy: Fecha) -> Respuesta
+pub fn preguntar(c: &Corpus, texto: &str, hoy: Fecha, reglas: &[ReglaCompartir]) -> Respuesta
 pub fn preguntas_sugeridas() -> Vec<String>
 pub fn mapa(c: &Corpus) -> Mapa
 pub fn mapa_parcial(c: &Corpus, fuentes_conectadas: &[Fuente]) -> Mapa
@@ -104,8 +104,16 @@ Imagen subida: FileReader a data URL, se dibuja reducida a 48x48 en un canvas fu
 - Corpus: + decisiones: Vec<Decision>, + documentos: Vec<Documento>.
 - ReglaCompartir: + revisa: String ("Amanita"). Nuevos: Auditoria {honguito, que_hizo, permiso, cuando}, ArchivoCerebro {ruta, para_que, contenido}.
 - Formato de Cita.ubicacion: "Drive > Ventas > Lista de precios 2026", "Llamada con Paula, 23 de noviembre (minuto 14)", "Correo de Martín Rey, 12 de noviembre", "Manual del colaborador 2026, página 12".
-- motor.rs: + pub fn bandeja(c: &Corpus, hoy: Fecha) -> Vec<Accion>
+- motor.rs: + pub fn bandeja(c: &Corpus, hoy: Fecha, reglas: &[ReglaCompartir]) -> Vec<Accion>
 - permisos.rs: + pub fn registro_auditoria(reglas: &[ReglaCompartir]) -> Vec<Auditoria>
 - cerebro.rs (NUEVO, A4): pub fn archivos_onboarding(c: &Corpus, respuestas: &[(u8, String)], fuentes: &[Fuente], reglas: &[ReglaCompartir], hoy: Fecha) -> Vec<ArchivoCerebro>
 - Ruta nueva "/inicio" (pages/inicio.rs, W6): el Home de Mycelium para Sofía con la Bandeja.
 - Datos y textos: los de docs/CONCEPTO.md v2. Los textos de botones de borrador: "Dejar en borradores de Gmail" / "Dejar listo en WhatsApp", "Corregir", "Descartar".
+
+## Cambios A13 (la cartera de Finanzas depende de las reglas de permisos)
+- Firmas nuevas: hallazgos_primer_dia, preparar_visita, preguntar, bandeja y clientes_enfriandose reciben `reglas: &[ReglaCompartir]` (último parámetro). En clientes_enfriandose la regla no cambia nada hoy (sus textos no usan cartera, una prueba lo vigila).
+- preguntar sobre el estado de un cliente ganado (ej. Café Altura) omite "con una oportunidad de $X" si la cartera no es Completo: en el corpus su valor de pipeline (18.400.000) es igual a su deuda total.
+- El motor lee `nivel_para(reglas, Finanzas, Ventas, "cartera")` (sin regla aprobada es Nunca). Completo: como siempre. SoloResumen: solo el total vencido (sin facturas, días ni otros montos). Nunca: sin facturas, montos, días ni cita "Hoja de cartera".
+- Con Nunca: preguntar de deuda o cartera devuelve sabe=true, cuerpo "Finanzas todavía no comparte la cartera con Ventas. Pídele el sí a Martín en Permisos.", sin items ni fuentes, derivar_a=Some("Reishi"). bandeja omite acc-recordatorio-* y deja acc-pedido-martin-* sin factura ni días. hallazgos_primer_dia deja h-descuento-* con ese mismo texto y sin acción. preparar_visita quita las líneas de factura y de cobro.
+- permisos::nivel_para: solo cuentan las reglas Aprobadas (una propuesta o rechazada ya no tapa a una aprobada); si varias coinciden gana la más restrictiva.
+- Web: Inicio, Visita y Primer día leen `estado.reglas` dentro de Memo; Pregúntale la lee al responder. primer_dia.rs ya no filtra por texto de ubicación.
