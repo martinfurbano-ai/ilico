@@ -49,6 +49,19 @@ pub struct Fondo {
     pub css: String,
     /// Colores representativos del fondo.
     pub muestras: Vec<Rgb>,
+    /// Malla de manchas de los fondos predefinidos: sus variables CSS se animan, asi que al
+    /// cambiar de fondo uno se transforma en el otro. None en una imagen subida.
+    pub malla: Option<Malla>,
+}
+
+/// Fondo de tres manchas de color sobre un degradado de dos paradas. Todos los predefinidos
+/// comparten esta forma para que el cambio entre ellos sea una transformacion continua.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Malla {
+    /// Color y posicion (x %, y %) de cada mancha.
+    pub manchas: [(Rgb, u8, u8); 3],
+    /// Degradado de base, de arriba a la izquierda hacia abajo a la derecha.
+    pub base: (Rgb, Rgb),
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -60,9 +73,19 @@ const TINTA_OSCURA: Rgb = Rgb::new(0x16, 0x15, 0x0f);
 const TINTA_CLARA: Rgb = Rgb::new(0xf4, 0xf0, 0xe8);
 const VIDRIO_CLARO: Rgb = Rgb::new(0xfb, 0xf9, 0xf6);
 const VIDRIO_OSCURO: Rgb = Rgb::new(0x12, 0x13, 0x0f);
-/// Musgo de Mycelium: base del acento en cada modo.
-const ACENTO_OSCURO: Rgb = Rgb::new(0xc3, 0xdb, 0xa6);
-const ACENTO_CLARO: Rgb = Rgb::new(0x3f, 0x5a, 0x2c);
+/// Acentos que resaltan, como (sobre vidrio oscuro, sobre vidrio claro). Ninguno es verde ni negro.
+/// El primero, coral, es la firma: se usa cuando el fondo casi no tiene color.
+const ACENTOS: [(Rgb, Rgb); 5] = [
+    (Rgb::new(0xff, 0x6b, 0x4a), Rgb::new(0xd6, 0x39, 0x1a)), // coral
+    (Rgb::new(0xff, 0x5c, 0xa8), Rgb::new(0xd1, 0x1f, 0x78)), // magenta
+    (Rgb::new(0xa7, 0x8b, 0xff), Rgb::new(0x6a, 0x45, 0xf5)), // violeta
+    (Rgb::new(0x4c, 0xd4, 0xff), Rgb::new(0x00, 0x6f, 0xbd)), // cian
+    (Rgb::new(0xff, 0xb8, 0x4d), Rgb::new(0xc2, 0x68, 0x00)), // ambar (solo sobre vidrio oscuro)
+];
+/// Indice del ambar: sobre vidrio claro se vuelve marron, por eso ahi no se usa.
+const ACENTO_AMBAR: usize = 4;
+/// Por debajo de esta croma media el fondo cuenta como sin color.
+const CROMA_MIN_FONDO: f64 = 0.06;
 /// Colores de estado y de series (se corrigen por contraste, el tono se conserva).
 const BIEN: Rgb = Rgb::new(0x7f, 0xbf, 0x6a);
 const ATENCION: Rgb = Rgb::new(0xe0, 0xb8, 0x4f);
@@ -96,12 +119,13 @@ const SOMBRA_CLARO: f32 = 0.18;
 const PASOS_LUMINOSIDAD: u32 = 1000;
 
 /// Muestras del fondo Bosque: tema por defecto y primer fondo predefinido.
-const MUESTRAS_BOSQUE: [Rgb; 5] = [
+const MUESTRAS_BOSQUE: [Rgb; 6] = [
     Rgb::new(0x5a, 0x4a, 0x1f),
     Rgb::new(0x33, 0x45, 0x2a),
+    Rgb::new(0x3a, 0x2f, 0x16),
     Rgb::new(0x15, 0x16, 0x0f),
     Rgb::new(0x0d, 0x0e, 0x0a),
-    Rgb::new(0x24, 0x28, 0x1a),
+    Rgb::new(0x2c, 0x2d, 0x19),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -207,6 +231,47 @@ fn a_hsl(c: Rgb) -> (f64, f64, f64) {
         (r - g) / d + 4.0
     };
     (h * 60.0, s.clamp(0.0, 1.0), l)
+}
+
+/// Tono dominante del fondo: promedio circular de los tonos, pesado por su croma. None si el
+/// fondo casi no tiene color (grises, cremas muy suaves).
+fn tono_dominante(muestras: &[Rgb]) -> Option<f64> {
+    if muestras.is_empty() {
+        return None;
+    }
+    let (x, y) = muestras.iter().fold((0.0, 0.0), |(x, y), m| {
+        let (h, s, l) = a_hsl(*m);
+        let croma = s * (1.0 - (2.0 * l - 1.0).abs());
+        let rad = h.to_radians();
+        (x + croma * rad.cos(), y + croma * rad.sin())
+    });
+    let n = muestras.len() as f64;
+    if (x * x + y * y).sqrt() / n < CROMA_MIN_FONDO {
+        return None;
+    }
+    Some(y.atan2(x).to_degrees().rem_euclid(360.0))
+}
+
+fn distancia_tono(a: f64, b: f64) -> f64 {
+    let d = (a - b).abs().rem_euclid(360.0);
+    d.min(360.0 - d)
+}
+
+/// El acento es el color de la lista mas lejano en tono al fondo, para que siempre resalte.
+fn acento_para(muestras: &[Rgb], modo: Modo) -> Rgb {
+    let del_modo = |(oscuro, claro): (Rgb, Rgb)| if modo == Modo::Claro { claro } else { oscuro };
+    let Some(dominante) = tono_dominante(muestras) else {
+        return del_modo(ACENTOS[0]);
+    };
+    ACENTOS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| modo == Modo::Oscuro || *i != ACENTO_AMBAR)
+        .map(|(_, par)| del_modo(*par))
+        .max_by(|a, b| {
+            distancia_tono(a_hsl(*a).0, dominante).total_cmp(&distancia_tono(a_hsl(*b).0, dominante))
+        })
+        .unwrap_or_else(|| del_modo(ACENTOS[0]))
 }
 
 fn desde_hsl(h: f64, s: f64, l: f64) -> Rgb {
@@ -327,7 +392,6 @@ struct Base {
     tinta: Rgb,
     vidrio: Rgb,
     alfa_inicial: u32,
-    acento: Rgb,
     sombra: f32,
 }
 
@@ -337,14 +401,12 @@ fn base_de(modo: Modo) -> Base {
             tinta: TINTA_OSCURA,
             vidrio: VIDRIO_CLARO,
             alfa_inicial: ALFA_INICIAL_CLARO,
-            acento: ACENTO_CLARO,
             sombra: SOMBRA_CLARO,
         },
         Modo::Oscuro => Base {
             tinta: TINTA_CLARA,
             vidrio: VIDRIO_OSCURO,
             alfa_inicial: ALFA_INICIAL_OSCURO,
-            acento: ACENTO_OSCURO,
             sombra: SOMBRA_OSCURO,
         },
     }
@@ -404,7 +466,7 @@ fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
     let tinta_3 = corregir(tinta_3_base, MIN_TEXTO);
 
     // Regla 4: acento, y la tinta que va encima de el.
-    let acento = corregir(base.acento, MIN_GRAFICO);
+    let acento = corregir(acento_para(muestras, modo), MIN_GRAFICO);
     let sobre_acento = if contraste(TINTA_OSCURA, acento) >= contraste(TINTA_CLARA, acento) {
         TINTA_OSCURA
     } else {
@@ -483,85 +545,117 @@ pub fn variables_css(t: &Tema) -> Vec<(String, String)> {
 // Fondos predefinidos
 // ---------------------------------------------------------------------------------------------
 
-/// Arma un fondo: las muestras son los colores de las paradas mas el color medio.
-fn fondo(id: &str, nombre: &str, css: &str, paradas: &[&str]) -> Fondo {
-    let mut muestras: Vec<Rgb> = paradas.iter().filter_map(|h| Rgb::desde_hex(h)).collect();
-    if !muestras.is_empty() {
-        muestras.push(promedio(&muestras));
-    }
+/// CSS de una malla. Las medidas van en % para que se vea igual en la muestra del menu y a
+/// pantalla completa.
+pub fn css_de_malla(m: &Malla) -> String {
+    let [(a, ax, ay), (b, bx, by), (c, cx, cy)] = m.manchas;
+    format!(
+        "radial-gradient(80% 70% at {ax}% {ay}%, {} 0%, transparent 70%), \
+         radial-gradient(80% 70% at {bx}% {by}%, {} 0%, transparent 70%), \
+         radial-gradient(65% 60% at {cx}% {cy}%, {} 0%, transparent 70%), \
+         linear-gradient(160deg, {} 0%, {} 100%)",
+        a.hex(),
+        b.hex(),
+        c.hex(),
+        m.base.0.hex(),
+        m.base.1.hex()
+    )
+}
+
+/// Variables CSS de la malla (main.css las registra con @property y las anima).
+pub fn variables_malla(m: &Malla) -> Vec<(String, String)> {
+    let [(a, ax, ay), (b, bx, by), (c, cx, cy)] = m.manchas;
+    let par = |k: &str, v: String| (k.to_string(), v);
+    let pct = |n: u8| format!("{n}%");
+    vec![
+        par("--fa", a.hex()),
+        par("--fb", b.hex()),
+        par("--fc", c.hex()),
+        par("--f1", m.base.0.hex()),
+        par("--f2", m.base.1.hex()),
+        par("--fax", pct(ax)),
+        par("--fay", pct(ay)),
+        par("--fbx", pct(bx)),
+        par("--fby", pct(by)),
+        par("--fcx", pct(cx)),
+        par("--fcy", pct(cy)),
+    ]
+}
+
+fn h(s: &str) -> Rgb {
+    Rgb::desde_hex(s).unwrap_or(Rgb::new(0, 0, 0))
+}
+
+/// Arma un fondo desde su malla: las muestras son sus cinco colores mas el color medio.
+fn fondo(id: &str, nombre: &str, manchas: [(&str, u8, u8); 3], base: (&str, &str)) -> Fondo {
+    let malla = Malla {
+        manchas: manchas.map(|(c, x, y)| (h(c), x, y)),
+        base: (h(base.0), h(base.1)),
+    };
+    let mut muestras: Vec<Rgb> = malla.manchas.iter().map(|(c, _, _)| *c).collect();
+    muestras.extend([malla.base.0, malla.base.1]);
+    muestras.push(promedio(&muestras));
     Fondo {
         id: id.to_string(),
         nombre: nombre.to_string(),
-        css: css.to_string(),
+        css: css_de_malla(&malla),
         muestras,
+        malla: Some(malla),
     }
 }
 
 /// Los 8 fondos de la interfaz, el primero es el de Mycelium (Bosque).
 pub fn fondos_predefinidos() -> Vec<Fondo> {
-    let bosque = Fondo {
-        id: "bosque".to_string(),
-        nombre: "Bosque".to_string(),
-        css: "radial-gradient(1200px 800px at -10% -20%, #5a4a1f 0%, transparent 55%), \
-              radial-gradient(1000px 800px at 110% 120%, #33452a 0%, transparent 60%), \
-              linear-gradient(160deg, #15160f 0%, #0d0e0a 100%)"
-            .to_string(),
-        muestras: MUESTRAS_BOSQUE.to_vec(),
-    };
+    let mut bosque = fondo(
+        "bosque",
+        "Bosque",
+        [("#5a4a1f", 0, 0), ("#33452a", 100, 100), ("#3a2f16", 88, 12)],
+        ("#15160f", "#0d0e0a"),
+    );
+    bosque.muestras = MUESTRAS_BOSQUE.to_vec();
     vec![
         bosque,
         fondo(
             "niebla",
             "Niebla",
-            "radial-gradient(1000px 700px at 15% 0%, #fff8e8 0%, transparent 60%), \
-             radial-gradient(900px 700px at 100% 100%, #dfe6d3 0%, transparent 60%), \
-             linear-gradient(160deg, #f6f1e7 0%, #e9e2d3 100%)",
-            &["#fff8e8", "#dfe6d3", "#f6f1e7", "#e9e2d3"],
+            [("#fff8e8", 15, 0), ("#dfe6d3", 100, 100), ("#f1e4ec", 88, 12)],
+            ("#f6f1e7", "#e9e2d3"),
         ),
         fondo(
             "atardecer",
             "Atardecer",
-            "radial-gradient(900px 700px at 20% 10%, #ff9a5a 0%, transparent 60%), \
-             radial-gradient(900px 700px at 90% 90%, #e0508a 0%, transparent 60%), \
-             linear-gradient(160deg, #f6a15b 0%, #c2457a 100%)",
-            &["#ff9a5a", "#e0508a", "#f6a15b", "#c2457a"],
+            [("#e8743f", 18, 8), ("#a8336b", 92, 92), ("#5b2a86", 92, 10)],
+            ("#33162f", "#1a0c24"),
         ),
         fondo(
             "oceano",
-            "Oceano",
-            "radial-gradient(1000px 800px at 100% 0%, #0f8f9a 0%, transparent 60%), \
-             radial-gradient(900px 700px at 0% 100%, #0b3d7a 0%, transparent 60%), \
-             linear-gradient(170deg, #06204f 0%, #021233 100%)",
-            &["#0f8f9a", "#0b3d7a", "#06204f", "#021233"],
+            "Océano",
+            [("#0f8f9a", 100, 0), ("#0b3d7a", 0, 100), ("#1a56a3", 25, 20)],
+            ("#06204f", "#021233"),
         ),
         fondo(
             "aurora",
             "Aurora",
-            "radial-gradient(900px 700px at 10% 100%, #1fbf8f 0%, transparent 60%), \
-             radial-gradient(900px 700px at 50% 0%, #2ab7c4 0%, transparent 55%), \
-             radial-gradient(900px 700px at 100% 40%, #8a63d2 0%, transparent 60%), \
-             linear-gradient(180deg, #0a0f1f 0%, #060814 100%)",
-            &["#1fbf8f", "#2ab7c4", "#8a63d2", "#0a0f1f", "#060814"],
+            [("#169a73", 8, 100), ("#1f8f9e", 50, 0), ("#6a4cae", 100, 40)],
+            ("#0a0f1f", "#060814"),
         ),
         fondo(
             "arena",
             "Arena",
-            "radial-gradient(1000px 700px at 20% 0%, #f8efe0 0%, transparent 60%), \
-             linear-gradient(160deg, #efe3cf 0%, #d9c4a0 100%)",
-            &["#f8efe0", "#efe3cf", "#d9c4a0"],
+            [("#f8efe0", 20, 0), ("#e2cca4", 100, 100), ("#f2dfcf", 85, 10)],
+            ("#efe3cf", "#d9c4a0"),
         ),
         fondo(
             "grafito",
             "Grafito",
-            "linear-gradient(160deg, #8a8a88 0%, #6f6f6d 100%)",
-            &["#8a8a88", "#6f6f6d"],
+            [("#9a9a98", 20, 0), ("#5c5c5a", 100, 100), ("#838381", 80, 20)],
+            ("#8a8a88", "#6f6f6d"),
         ),
         fondo(
             "cielo",
             "Cielo",
-            "radial-gradient(1000px 700px at 80% 0%, #e8f3fd 0%, transparent 60%), \
-             linear-gradient(170deg, #cfe6fb 0%, #8ec5f0 100%)",
-            &["#e8f3fd", "#cfe6fb", "#8ec5f0"],
+            [("#e8f3fd", 80, 0), ("#8ec5f0", 0, 100), ("#d8e4fb", 20, 20)],
+            ("#cfe6fb", "#8ec5f0"),
         ),
     ]
 }
@@ -930,9 +1024,9 @@ mod tests {
     fn regla_4_acento_y_su_tinta() {
         let oscuro = tema_para(&[NEGRO]);
         let claro = tema_para(&[BLANCO]);
-        // Con fondos faciles el musgo base apenas cambia de tono.
-        assert!(dif_tono(oscuro.acento, hex("#c3dba6")) <= 4.0);
-        assert!(dif_tono(claro.acento, hex("#3f5a2c")) <= 4.0);
+        // Sin color en el fondo, el acento es el coral de firma.
+        assert!(dif_tono(oscuro.acento, hex("#ff6b4a")) <= 6.0);
+        assert!(dif_tono(claro.acento, hex("#d6391a")) <= 6.0);
         for (_, m) in fondos_sinteticos() {
             let t = tema_para(&m);
             assert!(contraste(t.acento_tinta, t.acento) >= 4.5);
@@ -1171,5 +1265,75 @@ mod tests {
         assert_eq!(modo("niebla"), Some(Modo::Claro));
         assert_eq!(modo("arena"), Some(Modo::Claro));
         assert_eq!(modo("cielo"), Some(Modo::Claro));
+    }
+
+    // ---------- acento que resalta y fondos que se transforman ----------
+
+    fn tema_de(id: &str) -> Tema {
+        let f = fondos_predefinidos().into_iter().find(|f| f.id == id).expect(id);
+        tema_para(&f.muestras)
+    }
+
+    fn es_verde(c: Rgb) -> bool {
+        let h = tono(c);
+        (70.0..=170.0).contains(&h)
+    }
+
+    #[test]
+    fn acento_resalta_sobre_todos_los_fondos() {
+        let mut casos: Vec<(String, Vec<Rgb>)> = fondos_predefinidos()
+            .into_iter()
+            .map(|f| (f.id, f.muestras))
+            .collect();
+        casos.extend(fondos_sinteticos().into_iter().map(|(n, m)| (n.to_string(), m)));
+        for (nombre, muestras) in casos {
+            let t = tema_para(&muestras);
+            let (_, s, _) = a_hsl(t.acento);
+            assert!(s >= 0.5, "{nombre}: acento apagado (saturacion {s:.2})");
+            assert!(!es_verde(t.acento), "{nombre}: acento verde ({:.0} grados)", tono(t.acento));
+            assert!(luminancia(t.acento) >= 0.06, "{nombre}: acento casi negro");
+        }
+    }
+
+    #[test]
+    fn acento_se_aleja_del_tono_del_fondo() {
+        for id in ["bosque", "atardecer", "oceano", "aurora"] {
+            let f = fondos_predefinidos().into_iter().find(|f| f.id == id).expect(id);
+            let dominante = tono_dominante(&f.muestras).expect("fondo con color");
+            let t = tema_para(&f.muestras);
+            let d = (tono(t.acento) - dominante).abs();
+            let d = d.min(360.0 - d);
+            assert!(d >= 90.0, "{id}: acento a {d:.0} grados del fondo");
+        }
+    }
+
+    #[test]
+    fn el_acento_cambia_con_el_fondo() {
+        assert!(dif_tono(tema_de("bosque").acento, tema_de("atardecer").acento) >= 60.0);
+        assert!(dif_tono(tema_de("oceano").acento, tema_de("atardecer").acento) >= 60.0);
+    }
+
+    #[test]
+    fn fondos_predefinidos_tienen_malla_que_se_transforma() {
+        for f in fondos_predefinidos() {
+            let m = f.malla.as_ref().unwrap_or_else(|| panic!("{} sin malla", f.id));
+            assert_eq!(f.css, css_de_malla(m), "{}: el css sale de la malla", f.id);
+            let vars = variables_malla(m);
+            let nombres: Vec<&str> = vars.iter().map(|(k, _)| k.as_str()).collect();
+            assert_eq!(
+                nombres,
+                ["--fa", "--fb", "--fc", "--f1", "--f2", "--fax", "--fay", "--fbx", "--fby", "--fcx", "--fcy"],
+                "{}",
+                f.id
+            );
+            for (color, _, _) in m.manchas {
+                assert!(f.muestras.contains(&color), "{}: la muestra incluye cada mancha", f.id);
+            }
+            assert!(vars[5].1.ends_with('%'));
+        }
+        assert_eq!(
+            fondos_predefinidos().iter().find(|f| f.id == "oceano").map(|f| f.nombre.as_str()),
+            Some("Océano")
+        );
     }
 }

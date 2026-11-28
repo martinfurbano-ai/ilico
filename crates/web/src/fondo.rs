@@ -20,7 +20,9 @@ use std::rc::Rc;
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
-use memoria::tema::{Fondo, Rgb, Tema, fondos_predefinidos, luminancia, tema_para, variables_css};
+use memoria::tema::{
+    Fondo, Rgb, Tema, fondos_predefinidos, luminancia, tema_para, variables_css, variables_malla,
+};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
@@ -177,6 +179,12 @@ fn css_fondo(actual: &FondoActual, lista: &[Fondo]) -> String {
 
 /// Escribe las variables del tema (y color-scheme) en el elemento raiz del documento.
 pub fn aplicar_tema(t: &Tema) {
+    escribir_en_raiz(&variables_css(t));
+}
+
+/// Escribe variables CSS en :root. main.css registra las de tema y malla con @property, asi que
+/// cambian con transicion.
+fn escribir_en_raiz(variables: &[(String, String)]) {
     let Some(raiz) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
@@ -185,8 +193,8 @@ pub fn aplicar_tema(t: &Tema) {
         return;
     };
     let estilo = raiz.style();
-    for (nombre, valor) in variables_css(t) {
-        let _ = estilo.set_property(&nombre, &valor);
+    for (nombre, valor) in variables {
+        let _ = estilo.set_property(nombre, valor);
     }
 }
 
@@ -527,7 +535,35 @@ pub fn use_fondo() -> FondoCtx {
 #[component]
 pub fn CapaFondo() -> impl IntoView {
     let fondo = use_fondo();
-    view! { <div class="capa-fondo" aria-hidden="true" style:background=move || fondo.css_actual()></div> }
+    // La ultima imagen se conserva para que se desvanezca al volver a un fondo predefinido.
+    let ultima_imagen = RwSignal::new(String::new());
+    Effect::new(move |_| match fondo.actual.get() {
+        FondoActual::Predefinido(id) => {
+            let malla = fondo.predefinidos.with_value(|l| {
+                l.iter()
+                    .find(|f| f.id == id)
+                    .or_else(|| l.first())
+                    .and_then(|f| f.malla)
+            });
+            if let Some(m) = malla {
+                escribir_en_raiz(&variables_malla(&m));
+            }
+        }
+        FondoActual::Imagen(datos) => ultima_imagen.set(datos),
+    });
+    let con_imagen = move || matches!(fondo.actual.get(), FondoActual::Imagen(_));
+    let imagen_css = move || {
+        let datos = ultima_imagen.get();
+        if datos.is_empty() {
+            String::new()
+        } else {
+            format!("url(\"{datos}\")")
+        }
+    };
+    view! {
+        <div class="capa-fondo" aria-hidden="true"></div>
+        <div class="capa-imagen" class:visible=con_imagen aria-hidden="true" style:background-image=imagen_css></div>
+    }
 }
 
 fn dentro_del_selector(ev: &web_sys::MouseEvent) -> bool {

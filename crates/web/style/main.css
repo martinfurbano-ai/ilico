@@ -8,8 +8,8 @@
 @property --tinta { syntax: '<color>'; inherits: true; initial-value: #f1ece2; }
 @property --tinta-2 { syntax: '<color>'; inherits: true; initial-value: #c9c2b2; }
 @property --tinta-3 { syntax: '<color>'; inherits: true; initial-value: #a39d8d; }
-@property --acento { syntax: '<color>'; inherits: true; initial-value: #c3dba6; }
-@property --acento-tinta { syntax: '<color>'; inherits: true; initial-value: #18210f; }
+@property --acento { syntax: '<color>'; inherits: true; initial-value: #a78bff; }
+@property --acento-tinta { syntax: '<color>'; inherits: true; initial-value: #16150f; }
 @property --cifra { syntax: '<color>'; inherits: true; initial-value: #f1ece2; }
 @property --bien { syntax: '<color>'; inherits: true; initial-value: #a8d08d; }
 @property --atencion { syntax: '<color>'; inherits: true; initial-value: #e6d18a; }
@@ -20,6 +20,18 @@
 @property --serie-4 { syntax: '<color>'; inherits: true; initial-value: #d8b4fe; }
 @property --vidrio-alfa { syntax: '<number>'; inherits: true; initial-value: 0.42; }
 @property --vidrio-alfa-fuerte { syntax: '<number>'; inherits: true; initial-value: 0.68; }
+/* Malla del fondo (memoria::tema::variables_malla). Registrada para que un fondo se transforme en otro */
+@property --fa { syntax: '<color>'; inherits: true; initial-value: #5a4a1f; }
+@property --fb { syntax: '<color>'; inherits: true; initial-value: #33452a; }
+@property --fc { syntax: '<color>'; inherits: true; initial-value: #3a2f16; }
+@property --f1 { syntax: '<color>'; inherits: true; initial-value: #15160f; }
+@property --f2 { syntax: '<color>'; inherits: true; initial-value: #0d0e0a; }
+@property --fax { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+@property --fay { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+@property --fbx { syntax: '<percentage>'; inherits: true; initial-value: 100%; }
+@property --fby { syntax: '<percentage>'; inherits: true; initial-value: 100%; }
+@property --fcx { syntax: '<percentage>'; inherits: true; initial-value: 88%; }
+@property --fcy { syntax: '<percentage>'; inherits: true; initial-value: 12%; }
 
 :root {
   /* Calculadas por memoria::tema (no las cambies a mano) */
@@ -30,9 +42,9 @@
   --vidrio-rgb: 18 19 15;
   --vidrio-alfa: 0.42;
   --vidrio-alfa-fuerte: 0.68;
-  --acento: #c3dba6;
-  --acento-rgb: 195 219 166;
-  --acento-tinta: #18210f;
+  --acento: #a78bff;
+  --acento-rgb: 167 139 255;
+  --acento-tinta: #16150f;
   --cifra: #f1ece2;
   --bien: #a8d08d;
   --atencion: #e6d18a;
@@ -66,10 +78,16 @@
   --radio: 24px;
   --radio-m: 16px;
   --radio-sm: 12px;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --resorte: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease: var(--ease-out);
+  --resorte: var(--ease-out);
+  --morfosis: 1100ms;
   --barra: 264px;
-  transition: --tinta 500ms var(--ease), --tinta-2 500ms var(--ease), --tinta-3 500ms var(--ease), --acento 500ms var(--ease), --acento-tinta 500ms var(--ease), --cifra 500ms var(--ease), --bien 500ms var(--ease), --atencion 500ms var(--ease), --riesgo 500ms var(--ease), --serie-1 500ms var(--ease), --serie-2 500ms var(--ease), --serie-3 500ms var(--ease), --serie-4 500ms var(--ease), --vidrio-alfa 500ms var(--ease), --vidrio-alfa-fuerte 500ms var(--ease);
+  transition: --tinta 500ms var(--ease), --tinta-2 500ms var(--ease), --tinta-3 500ms var(--ease), --acento 500ms var(--ease), --acento-tinta 500ms var(--ease), --cifra 500ms var(--ease), --bien 500ms var(--ease), --atencion 500ms var(--ease), --riesgo 500ms var(--ease), --serie-1 500ms var(--ease), --serie-2 500ms var(--ease), --serie-3 500ms var(--ease), --serie-4 500ms var(--ease), --vidrio-alfa 500ms var(--ease), --vidrio-alfa-fuerte 500ms var(--ease),
+    --fa var(--morfosis) var(--ease-in-out), --fb var(--morfosis) var(--ease-in-out), --fc var(--morfosis) var(--ease-in-out), --f1 var(--morfosis) var(--ease-in-out), --f2 var(--morfosis) var(--ease-in-out),
+    --fax var(--morfosis) var(--ease-in-out), --fay var(--morfosis) var(--ease-in-out), --fbx var(--morfosis) var(--ease-in-out), --fby var(--morfosis) var(--ease-in-out), --fcx var(--morfosis) var(--ease-in-out), --fcy var(--morfosis) var(--ease-in-out);
 }
 
 * { box-sizing: border-box; }
@@ -84,7 +102,30 @@ body {
   background: #0d0e0a;
 }
 /* Capa del fondo elegido: fija, detrás de todo */
-.capa-fondo { position: fixed; inset: 0; z-index: -1; background: var(--fondo); background-size: cover; background-position: center; transition: opacity 500ms var(--ease); }
+/* Malla viva: tres manchas sobre un degradado. Al cambiar de fondo, colores y posiciones se
+   transforman (morfosis) en vez de cortar. Medidas en % como en memoria::tema::css_de_malla. */
+.capa-fondo {
+  position: fixed; inset: 0; z-index: -2;
+  background:
+    radial-gradient(80% 70% at var(--fax) var(--fay), var(--fa) 0%, transparent 70%),
+    radial-gradient(80% 70% at var(--fbx) var(--fby), var(--fb) 0%, transparent 70%),
+    radial-gradient(65% 60% at var(--fcx) var(--fcy), var(--fc) 0%, transparent 70%),
+    linear-gradient(160deg, var(--f1) 0%, var(--f2) 100%);
+}
+/* Imagen subida: se materializa (desenfoque y escala) sobre la malla y se disuelve al salir */
+.capa-imagen {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-size: cover; background-position: center; background-repeat: no-repeat;
+  opacity: 0; filter: blur(18px); transform: scale(1.06);
+  transition: opacity 450ms var(--ease-out), filter 450ms var(--ease-out), transform 600ms var(--ease-out);
+}
+.capa-imagen.visible { opacity: 1; filter: none; transform: none; transition-duration: 800ms, 800ms, 1000ms; }
+/* Deriva lenta de la malla en computadora: el vidrio refracta algo vivo. Un ciclo de 70 s,
+   muy por debajo del ritmo que marea; nunca en teléfono ni con movimiento reducido. */
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+  .capa-fondo { inset: -8%; animation: deriva 70s var(--ease-in-out) infinite alternate; }
+}
+@keyframes deriva { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(-3%, 2%, 0) scale(1.06); } }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; border-radius: 8px; }
@@ -104,6 +145,14 @@ button { font: inherit; color: inherit; }
 .tarjeta::before, .vidrio::before, .panel::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
   background: radial-gradient(120% 60% at 20% -10%, rgb(255 255 255 / 0.14), transparent 55%), radial-gradient(80% 40% at 100% 0%, rgb(255 255 255 / 0.06), transparent 60%);
+}
+
+/* Borde líquido: la luz entra por arriba a la izquierda y rebota abajo a la derecha */
+.tarjeta::after, .vidrio::after, .panel::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(140deg, rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.08) 30%, rgb(255 255 255 / 0) 55%, rgb(255 255 255 / 0.16) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
 }
 
 /* Tipografía */
@@ -180,10 +229,10 @@ button { font: inherit; color: inherit; }
 
 /* Avatar y agentes */
 .avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; flex: none; background: var(--relleno-2); color: var(--tinta); border: 1px solid var(--linea); }
-.avatar-agente { background: radial-gradient(circle at 30% 25%, rgb(255 255 255 / 0.35), transparent 45%), conic-gradient(from 200deg, var(--serie-2), var(--serie-3), var(--serie-1), var(--serie-2)); color: var(--acento-tinta); border-color: rgb(255 255 255 / 0.25); }
+.avatar-agente { background: radial-gradient(circle at 30% 25%, rgb(255 255 255 / 0.35), transparent 45%), conic-gradient(from 200deg, var(--acento), var(--serie-4), var(--serie-3), var(--acento)); color: var(--acento-tinta); border-color: rgb(255 255 255 / 0.25); }
 .avatar-l { width: 52px; height: 52px; font-size: 16px; }
 /* Orbe del agente: respira mientras trabaja */
-.orbe { width: 40px; height: 40px; border-radius: 50%; flex: none; background: radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.55), transparent 42%), conic-gradient(from 0deg, var(--serie-2), var(--serie-3), var(--serie-4), var(--serie-1), var(--serie-2)); box-shadow: 0 0 24px -4px rgb(var(--acento-rgb) / 0.6), inset 0 0 0 1px rgb(255 255 255 / 0.3); }
+.orbe { width: 40px; height: 40px; border-radius: 50%; flex: none; background: radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.55), transparent 42%), conic-gradient(from 0deg, var(--acento), var(--serie-3), var(--serie-4), var(--serie-1), var(--acento)); box-shadow: 0 0 24px -4px rgb(var(--acento-rgb) / 0.6), inset 0 0 0 1px rgb(255 255 255 / 0.3); }
 .orbe-pensando { animation: respirar 1.8s var(--ease) infinite, girar 6s linear infinite; }
 .pensando { display: inline-flex; align-items: center; gap: 10px; color: var(--tinta-2); font-size: 14px; }
 .pensando-puntos span { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--acento); margin: 0 2px; animation: punto 1.2s var(--ease) infinite; }
@@ -192,7 +241,7 @@ button { font: inherit; color: inherit; }
 
 /* Panel lateral de aprobación */
 .velo { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); z-index: 20; animation: aparecer 200ms var(--ease); }
-.panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(520px, calc(100vw - 24px)); background: var(--vidrio-fuerte); -webkit-backdrop-filter: var(--desenfoque-fuerte); backdrop-filter: var(--desenfoque-fuerte); border-radius: var(--radio); z-index: 21; padding: 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; animation: entrar-derecha 320ms var(--ease); }
+.panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(520px, calc(100vw - 24px)); background: var(--vidrio-fuerte); -webkit-backdrop-filter: var(--desenfoque-fuerte); backdrop-filter: var(--desenfoque-fuerte); border-radius: var(--radio); z-index: 21; padding: 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; animation: entrar-derecha 360ms var(--ease-drawer); }
 .borrador { background: var(--relleno); border: 1px solid var(--linea); border-radius: var(--radio-sm); padding: 16px; white-space: pre-wrap; line-height: 1.6; }
 .campo { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 13.5px; }
 .campo dt { color: var(--tinta-3); }
@@ -217,7 +266,7 @@ button { font: inherit; color: inherit; }
 .mapa { width: 100%; aspect-ratio: 4 / 3; border-radius: var(--radio); background: var(--vidrio); -webkit-backdrop-filter: var(--desenfoque); backdrop-filter: var(--desenfoque); box-shadow: var(--brillo), var(--sombra); overflow: hidden; }
 .mapa svg { width: 100%; height: 100%; display: block; }
 .mapa .hilo { stroke: rgb(var(--tinta-rgb) / 0.28); fill: none; }
-.mapa .hilo-nuevo { stroke-dasharray: 600; stroke-dashoffset: 600; animation: crecer 1200ms var(--ease) forwards; }
+.mapa .hilo-nuevo { stroke-dasharray: 1200; stroke-dashoffset: 1200; animation: crecer 1200ms var(--ease) forwards; }
 .mapa .nodo-fuente { fill: var(--serie-1); }
 .mapa .nodo-persona { fill: var(--serie-2); }
 .mapa .nodo-cliente { fill: var(--serie-3); }
@@ -238,11 +287,12 @@ button { font: inherit; color: inherit; }
 
 /* Selector de fondo */
 .selector-fondo { position: relative; display: inline-block; }
-.menu-fondo { position: absolute; top: calc(100% + 8px); right: 0; width: min(340px, calc(100vw - 32px)); padding: 16px; border-radius: var(--radio-m); background: var(--vidrio-fuerte); display: flex; flex-direction: column; gap: 12px; z-index: 30; animation: subir 260ms var(--ease) both; }
+.menu-fondo { position: absolute; top: calc(100% + 8px); right: 0; width: min(340px, calc(100vw - 32px)); padding: 16px; border-radius: var(--radio-m); background: var(--vidrio-fuerte); display: flex; flex-direction: column; gap: 12px; z-index: 30; transform-origin: top right; animation: brotar 200ms var(--ease-out) both; }
 .muestras-fondo { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.muestra-fondo { aspect-ratio: 1; border-radius: 12px; border: 2px solid transparent; cursor: pointer; background-size: cover; background-position: center; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15); transition: transform 160ms var(--resorte), border-color 180ms var(--ease); }
-.muestra-fondo:hover { transform: scale(1.05); }
-.muestra-fondo[aria-pressed="true"] { border-color: var(--acento); }
+.muestra-fondo { aspect-ratio: 1; border-radius: 12px; border: 0; cursor: pointer; background-size: cover; background-position: center; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18), 0 0 0 0 var(--acento); transition: transform 160ms var(--ease-out), box-shadow 220ms var(--ease-out); }
+.muestra-fondo:active { transform: scale(0.95); }
+@media (hover: hover) and (pointer: fine) { .muestra-fondo:hover { transform: scale(1.04); } }
+.muestra-fondo[aria-pressed="true"] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3), 0 0 0 2px var(--vidrio-fuerte), 0 0 0 4px var(--acento); }
 .subir-fondo { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; border-radius: 12px; border: 1px dashed var(--linea-fuerte); color: var(--tinta-2); cursor: pointer; font-size: 14px; }
 .subir-fondo:hover { background: var(--relleno); color: var(--tinta); }
 .subir-fondo input { display: none; }
@@ -250,7 +300,8 @@ button { font: inherit; color: inherit; }
 
 /* Animaciones */
 @keyframes aparecer { from { opacity: 0; } to { opacity: 1; } }
-@keyframes entrar-derecha { from { transform: translateX(28px) scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes entrar-derecha { from { transform: translateX(28px) scale(0.98); opacity: 0; filter: blur(6px); } to { transform: none; opacity: 1; filter: none; } }
+@keyframes brotar { from { transform: scale(0.96); opacity: 0; filter: blur(4px); } to { transform: none; opacity: 1; filter: none; } }
 @keyframes subir { from { transform: translateY(10px); opacity: 0; filter: blur(4px); } to { transform: none; opacity: 1; filter: none; } }
 @keyframes crecer { to { stroke-dashoffset: 0; } }
 @keyframes respirar { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
@@ -284,3 +335,53 @@ button { font: inherit; color: inherit; }
   .panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 88vh; animation: subir 320ms var(--ease); }
   .campo { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* Entrada escalonada para grupos que se ven de vez en cuando (onboarding, primer día).
+   Un solo contenedor por pantalla; retrasos cortos y desiguales; nunca bloquea el uso. */
+.escalonado > * { animation: subir 420ms var(--ease-out) both; }
+.escalonado > :nth-child(2) { animation-delay: 45ms; }
+.escalonado > :nth-child(3) { animation-delay: 80ms; }
+.escalonado > :nth-child(4) { animation-delay: 108ms; }
+.escalonado > :nth-child(5) { animation-delay: 130ms; }
+.escalonado > :nth-child(n+6) { animation-delay: 146ms; }
+
+/* El botón principal resalta: brillo del acento al pasar el puntero (solo con puntero fino) */
+@media (hover: hover) and (pointer: fine) {
+  .boton-primario:hover { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 10px 28px -8px rgb(var(--acento-rgb) / 0.9); }
+}
+
+/* Cifras: columnas iguales para que no bailen al cambiar */
+.cifra { font-variant-numeric: tabular-nums; }
+
+/* Quien pide menos transparencia o más contraste: vidrio casi sólido y borde definido */
+@media (prefers-reduced-transparency: reduce) {
+  .vidrio, .tarjeta, .lateral, .superior-vidrio, .panel, .buscador, .entrada, .burbuja, .barra-inferior, .menu-fondo, .mapa {
+    background: rgb(var(--vidrio-rgb) / 0.94); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .capa-fondo { animation: none; }
+}
+@media (prefers-contrast: more) {
+  .vidrio, .tarjeta, .lateral, .superior-vidrio, .panel, .buscador, .entrada, .burbuja, .barra-inferior, .menu-fondo, .mapa {
+    background: rgb(var(--vidrio-rgb) / 0.96); border-color: var(--linea-fuerte);
+  }
+}
+
+/* La barra inferior del teléfono flota sobre contenido que se desplaza: vidrio más grueso para que no se mezcle */
+.barra-inferior { background: var(--vidrio-fuerte); -webkit-backdrop-filter: var(--desenfoque-fuerte); backdrop-filter: var(--desenfoque-fuerte); }
+
+/* Pedidos de las pantallas (W2, W3, W4) */
+.opcion { min-height: 44px; }
+.opcion[aria-pressed="true"]::before { content: "\2713"; margin-right: 6px; color: var(--acento); }
+.entrada input, .entrada textarea { font-size: 16px; }
+.titulo-foco { outline: none; scroll-margin-top: 96px; }
+.mapa-vivo { position: relative; aspect-ratio: auto; }
+.mapa-caja { position: absolute; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; transition: opacity 200ms var(--ease-out), border-color 200ms var(--ease-out); }
+.mapa-hebra-elegida { stroke: var(--acento); }
+.segmentos button { min-height: 44px; }
+.segmentos button[disabled] { opacity: 0.5; cursor: not-allowed; }
+.cifras-mini { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.visor { max-height: 420px; overflow-y: auto; }
+.enlace-wiki { font-family: var(--mono); color: var(--acento); }
+.md-tabla th, .md-tabla td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--linea); }
+.md-lista { padding-left: 1.2em; }
+details > summary { min-height: 44px; cursor: pointer; }
