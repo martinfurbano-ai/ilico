@@ -605,3 +605,9 @@ button.chip-fuente .texto-3 { color: var(--tinta-2); }
 @media (max-width: 720px) { .texto-largo { display: none; } .texto-corto { display: inline; } }
 /* Ronda 12: códigos como FAC-1019 no se parten en el guion */
 .junto { white-space: nowrap; }
+/* Ronda 12: el foco de teclado no queda detrás de la barra inferior ni del encabezado (WCAG 2.4.11) */
+@media (max-width: 860px) {
+  html { scroll-padding-top: 76px; scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom) + 24px); }
+}
+/* El segmento elegido se distingue del anillo de foco: lleva relleno de acento */
+.segmentos button[aria-pressed="true"] { background: color-mix(in srgb, var(--acento) 18%, var(--vidrio-fuerte)); }
