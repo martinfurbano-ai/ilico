@@ -1012,6 +1012,15 @@ fn nombre_opcion_fuente(nombre: &str, activa: bool) -> String {
     format!("{}: {nombre}", texto_opcion_fuente(activa))
 }
 
+/// Subtítulo de la fila de Zoom según su estado, para que nunca contradiga al botón.
+fn subtitulo_zoom(conectado: bool) -> &'static str {
+    if conectado {
+        "Conectada. Celia escuchará tus reuniones y dejará el acta."
+    } else {
+        "Aún sin conectar. Celia escucharía tus reuniones y dejaría el acta."
+    }
+}
+
 /// Pregunta 3: una fila por fuente de Laura y Zoom al final, con "Conectar Zoom".
 fn filas_fuentes(estado: EstadoApp) -> impl IntoView {
     let filas = FUENTES_DE_LAURA
@@ -1025,6 +1034,7 @@ fn filas_fuentes(estado: EstadoApp) -> impl IntoView {
                         type="button"
                         class="opcion"
                         style=ALTO_TACTIL
+                        data-activa=move || activa().to_string()
                         aria-label=move || nombre_opcion_fuente(nombre, activa())
                         on:click=move |_| alternar_fuente(estado, fuente)
                     >
@@ -1039,29 +1049,72 @@ fn filas_fuentes(estado: EstadoApp) -> impl IntoView {
             .fuentes_conectadas
             .with(|l| l.contains(&Fuente::Zoom))
     };
-    let conectar = Callback::new(move |()| alternar_fuente(estado, Fuente::Zoom));
+    let conectar_ref = NodeRef::<html::Button>::new();
+    let quitar_ref = NodeRef::<html::Button>::new();
+    // Tras cambiar el estado el botón pulsado sale del DOM: el foco pasa al botón que lo reemplaza.
+    let al_conectar = move |_| {
+        alternar_fuente(estado, Fuente::Zoom);
+        set_timeout(
+            move || {
+                if let Some(boton) = quitar_ref.try_get_untracked().flatten() {
+                    enfocar_sin_saltar(&boton);
+                }
+            },
+            Duration::from_millis(10),
+        );
+    };
+    let al_quitar = move |_| {
+        alternar_fuente(estado, Fuente::Zoom);
+        set_timeout(
+            move || {
+                if let Some(boton) = conectar_ref.try_get_untracked().flatten() {
+                    enfocar_sin_saltar(&boton);
+                }
+            },
+            Duration::from_millis(10),
+        );
+    };
     view! {
         <div role="group" aria-label="Fuentes que Laura conectó">
             {filas}
-            <Fila
-                titulo="Zoom".to_string()
-                subtitulo="Aún sin conectar. Celia escucharía tus reuniones y dejaría el acta.".to_string()
-            >
-                {move || if zoom() {
-                    view! {
-                        <span class="fila-h">
-                            <Estado texto="Conectado".to_string() tono=Tono::Bien />
-                            <Boton texto="Quitar".to_string() variante=Variante::Fantasma al_hacer_clic=conectar />
-                        </span>
-                    }
-                    .into_any()
-                } else {
-                    view! {
-                        <Boton texto="Conectar Zoom".to_string() variante=Variante::Secundario al_hacer_clic=conectar />
-                    }
-                    .into_any()
-                }}
-            </Fila>
+            {move || {
+                let conectado = zoom();
+                view! {
+                    <Fila titulo="Zoom".to_string() subtitulo=subtitulo_zoom(conectado).to_string()>
+                        {if conectado {
+                            view! {
+                                <span class="fila-h">
+                                    <Estado texto="Conectado".to_string() tono=Tono::Bien />
+                                    <button
+                                        type="button"
+                                        class="boton boton-fantasma"
+                                        style=ALTO_TACTIL
+                                        aria-label="Quitar Zoom"
+                                        node_ref=quitar_ref
+                                        on:click=al_quitar
+                                    >
+                                        "Quitar"
+                                    </button>
+                                </span>
+                            }
+                            .into_any()
+                        } else {
+                            view! {
+                                <button
+                                    type="button"
+                                    class="boton boton-secundario"
+                                    style=ALTO_TACTIL
+                                    node_ref=conectar_ref
+                                    on:click=al_conectar
+                                >
+                                    "Conectar Zoom"
+                                </button>
+                            }
+                            .into_any()
+                        }}
+                    </Fila>
+                }
+            }}
         </div>
     }
 }
@@ -1672,5 +1725,90 @@ mod pruebas_a22 {
         let fijo = c.find("acciones-fijas").expect("falta acciones-fijas");
         let ayuda = c.find("id=\"ayuda-continuar\"").expect("falta la ayuda");
         assert!(fijo < ayuda);
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a41 {
+    #[test]
+    fn el_boton_de_cada_fuente_lleva_su_nombre_accesible_con_el_estado() {
+        // filas_fuentes vive después de otros módulos de pruebas, así que se corta el archivo en la
+        // función (la primera aparición es la real) y no en el primer #[cfg(test)].
+        let fuente = include_str!("entrevista.rs");
+        let filas = fuente
+            .split("fn filas_fuentes")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(!filas.is_empty(), "existe filas_fuentes");
+        assert!(
+            filas.contains("aria-label=move || nombre_opcion_fuente"),
+            "el botón La uso / No la uso debe nombrar la fuente y el estado"
+        );
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a42 {
+    use super::subtitulo_zoom;
+
+    fn filas() -> &'static str {
+        include_str!("entrevista.rs")
+            .split("fn filas_fuentes")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn el_subtitulo_de_zoom_sigue_al_estado() {
+        assert_eq!(
+            subtitulo_zoom(false),
+            "Aún sin conectar. Celia escucharía tus reuniones y dejaría el acta."
+        );
+        assert_eq!(
+            subtitulo_zoom(true),
+            "Conectada. Celia escuchará tus reuniones y dejará el acta."
+        );
+        assert!(!subtitulo_zoom(true).contains("sin conectar"));
+    }
+
+    #[test]
+    fn zoom_usa_el_subtitulo_segun_estado_y_quitar_dice_que_quita() {
+        let f = filas();
+        assert!(
+            f.contains("subtitulo_zoom("),
+            "la fila de Zoom usa el subtítulo por estado"
+        );
+        assert!(
+            f.contains("aria-label=\"Quitar Zoom\""),
+            "Quitar nombra a Zoom"
+        );
+    }
+
+    #[test]
+    fn el_foco_de_zoom_usa_try_get_untracked_sin_panico() {
+        let f = filas();
+        assert!(
+            f.contains("try_get_untracked().flatten()"),
+            "foco seguro si el nodo ya no existe"
+        );
+        assert!(
+            f.contains("set_timeout("),
+            "el foco espera a que se pinte la vista nueva"
+        );
+    }
+
+    #[test]
+    fn los_botones_de_fuente_llevan_data_activa_sin_marca_en_el_html() {
+        let f = filas();
+        assert!(
+            f.contains("data-activa=move || activa().to_string()"),
+            "falta data-activa"
+        );
+        assert!(
+            !f.contains("class=\"marca\""),
+            "el check lo pinta el CSS con ::before"
+        );
     }
 }

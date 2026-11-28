@@ -2004,3 +2004,24 @@ mod pruebas {
         assert_eq!(nivel_del_pedido(&[]), Nivel::Completo);
     }
 }
+
+#[cfg(test)]
+mod pruebas_a41 {
+    #[test]
+    fn cada_accion_revisable_de_descuento_deja_el_foco_a_lo_que_sigue() {
+        let fuente = include_str!("descuento.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        let usos: Vec<&str> = sin_pruebas
+            .split("<AccionRevisable")
+            .skip(1)
+            .map(|resto| resto.split("/>").next().unwrap_or_default())
+            .collect();
+        assert!(!usos.is_empty(), "descuento usa AccionRevisable");
+        for uso in usos {
+            assert!(
+                uso.contains("foco_en_la_pagina=true"),
+                "este uso no deja el foco a Lo que sigue: {uso}"
+            );
+        }
+    }
+}

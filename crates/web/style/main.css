@@ -611,3 +611,10 @@ button.chip-fuente .texto-3 { color: var(--tinta-2); }
 }
 /* El segmento elegido se distingue del anillo de foco: lleva relleno de acento */
 .segmentos button[aria-pressed="true"] { background: color-mix(in srgb, var(--acento) 18%, var(--vidrio-fuerte)); }
+/* Ronda 13: la fuente que usas se ve encendida; la que no, apagada */
+/* Mismo lenguaje que las opciones marcadas (aria-pressed): relleno suave de acento y check */
+.opcion[data-activa="true"] { background: var(--acento-suave); border-color: var(--acento-borde); color: var(--tinta); }
+.opcion[data-activa="true"]::before { content: "\2713"; margin-right: 6px; color: var(--acento-texto, var(--acento)); }
+.opcion[data-activa="false"] { background: transparent; color: var(--tinta-2); }
+/* "Deshacer" y otros botones de texto junto a un mensaje se ven tocables */
+.fila-h > .boton-fantasma { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
