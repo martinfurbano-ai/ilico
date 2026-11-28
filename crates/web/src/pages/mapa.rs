@@ -99,7 +99,7 @@ const NORMAL: Medidas = Medidas {
     fuente: 66.0,
 };
 const COMPACTA: Medidas = Medidas {
-    fila: 36.0,
+    fila: 44.0,
     fuente: 50.0,
 };
 
