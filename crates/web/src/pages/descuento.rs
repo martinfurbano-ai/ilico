@@ -754,10 +754,10 @@ mod pruebas {
         assert_eq!(a.id, "descuento-cafe-altura-finanzas");
         assert_eq!(a.para, "Martín (finanzas)");
         assert_eq!(a.requiere_si_de.as_deref(), Some("Martín (finanzas)"));
-        assert_eq!(a.asunto, "¿Aprobamos 5 % a Café Altura?");
+        assert_eq!(a.asunto, "¿Aprobamos 5\u{a0}% a Café Altura?");
         assert!(a.cuerpo.starts_with("Hola, Martín."));
-        assert!(a.cuerpo.contains("Martín Rey (Café Altura) pidió 8 %"));
-        assert!(a.cuerpo.contains("recomiendo ofrecerle 5 %"));
+        assert!(a.cuerpo.contains("Martín Rey (Café Altura) pidió 8\u{a0}%"));
+        assert!(a.cuerpo.contains("recomiendo ofrecerle 5\u{a0}%"));
         assert!(
             a.cuerpo
                 .contains("Condición: Que pague la FAC-1019 esta semana.")
@@ -889,7 +889,10 @@ mod pruebas {
 
     #[test]
     fn lo_recomendado_dice_por_que_todavia_no_hay_porcentaje() {
-        assert_eq!(recomendado_texto(5, true), ("5 %".to_string(), Tono::Bien));
+        assert_eq!(
+            recomendado_texto(5, true),
+            ("5\u{a0}%".to_string(), Tono::Bien)
+        );
         assert_eq!(
             recomendado_texto(0, true),
             ("Ninguno".to_string(), Tono::Riesgo)

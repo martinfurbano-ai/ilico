@@ -72,7 +72,7 @@ pub(super) fn cuando(dias_atras: i64) -> String {
 
 /// "8 %", con espacio, como en el resto del producto.
 pub(super) fn pct_texto(pct: u8) -> String {
-    format!("{pct} %")
+    format!("{pct}\u{a0}%")
 }
 
 /// 7 se dice "1 semana", 14 "2 semanas"; lo que no es múltiplo de 7 queda en días.
@@ -572,7 +572,8 @@ mod pruebas {
 
     #[test]
     fn porcentaje_con_espacio() {
-        assert_eq!(pct_texto(8), "8 %");
+        // Espacio duro: el número y el signo nunca se separan al partir la línea.
+        assert_eq!(pct_texto(8), "8\u{a0}%");
     }
 
     #[test]
