@@ -83,13 +83,18 @@ fn otras_sugerencias(todas: &[String], actual: &str) -> Vec<String> {
         .collect()
 }
 
-/// Texto del botón de derivar: dice quién es el honguito, que no está en "Tu equipo".
+/// Texto del botón de derivar: corto, para que quepa en un teléfono.
 fn etiqueta_derivacion(honguito: &str, derivada: bool) -> String {
     if derivada {
         format!("{honguito} tiene tu pregunta")
     } else {
-        format!("Pedírselo a {honguito}, que investiga fuera del cerebro")
+        format!("Pedírselo a {honguito}")
     }
+}
+
+/// Línea que presenta al honguito antes del botón, porque no está en "Tu equipo".
+fn presentacion_derivacion(honguito: &str) -> String {
+    format!("{honguito} es el honguito de investigación: busca fuera de Andina y cita cada fuente.")
 }
 
 /// A quién se deriva lo que el cerebro no sabe.
@@ -285,6 +290,7 @@ fn SinRespuesta(honguito: String, derivada: RwSignal<bool>) -> impl IntoView {
         let honguito = honguito.clone();
         Signal::derive(move || etiqueta_derivacion(&honguito, derivada.get()))
     };
+    let presentacion = presentacion_derivacion(&honguito);
     let aviso = move || {
         derivada.get().then(|| {
             view! {
@@ -300,6 +306,9 @@ fn SinRespuesta(honguito: String, derivada: RwSignal<bool>) -> impl IntoView {
         <Tarjeta>
             <Estado texto="Esto no está en el cerebro".to_string() tono=Tono::Atencion />
             <p class="texto">{NO_SABE}</p>
+            <Show when=move || !derivada.get()>
+                <p class="texto-2">{presentacion.clone()}</p>
+            </Show>
             <div class="fila-h">
                 <Boton
                     texto=etiqueta
@@ -583,7 +592,12 @@ mod tests {
     #[test]
     fn el_boton_de_derivar_explica_quien_es_el_honguito() {
         let antes = etiqueta_derivacion("Morel", false);
-        assert_eq!(antes, "Pedírselo a Morel, que investiga fuera del cerebro");
+        assert_eq!(antes, "Pedírselo a Morel");
+        // La etiqueta cabe en un botón de teléfono; quién es Morel lo dice la línea de arriba.
+        assert!(antes.chars().count() <= 24);
+        let presentacion = presentacion_derivacion("Morel");
+        assert!(presentacion.starts_with("Morel es el honguito de investigación"));
+        assert!(presentacion.contains("fuera de Andina"));
         assert!(!antes.contains("Preguntarle a"));
         assert_eq!(
             etiqueta_derivacion("Morel", true),
