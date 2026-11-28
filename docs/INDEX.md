@@ -16,7 +16,7 @@ Brief oficial: ../fuentes/brief-hackradar.md. Notas del kickoff: ../NOTAS-kickof
 9. Nada de git commit, push ni deploy: el coordinador integra y publica.
 10. Al terminar escribe docs/status/<tu-id>.md (hecho, archivos, pruebas con su resultado, pendientes, pedidos) y responde al coordinador en 10 líneas o menos.
 
-## Concepto (resumen; detalle en docs/CONCEPTO.md)
+## Concepto (resumen; detalle en docs/CONCEPTO.md v2, que manda sobre este resumen; material real en ../fuentes/RESUMEN.md)
 Área elegida: Ventas. Empresa: Andina Alimentos (la misma empresa ficticia del material de Mycelium: distribuidora de café de origen y harinas, 28 personas). Persona: Sofía Mejía, jefa de ventas. Laura (fundadora) la invitó a montar el cerebro de ventas. Celia es la jefa de gabinete (IA) de Mycelium; Truffle es el agente de ventas, Reishi el de finanzas.
 Recorrido: bienvenida, entrevista inicial, mapa de dónde vive la información, permisos entre áreas, primer día con hallazgos, y 3 casos de uso diarios (clientes que se enfrían, preparar una visita, decidir un descuento) más "Pregúntale".
 
@@ -34,19 +34,19 @@ Recorrido: bienvenida, entrevista inicial, mapa de dónde vive la información, 
 | id | tarea | archivos (solo estos) |
 |---|---|---|
 | S0 | andamio del workspace, contratos en código, stubs que compilan, router, notas de Leptos | todo el árbol inicial |
-| A1 | corpus de Andina | crates/memoria/src/corpus.rs |
-| A2 | motor (respuestas, hallazgos, casos, mapa) | crates/memoria/src/motor.rs |
+| A12 | corpus de Andina y motor (respuestas, hallazgos, casos, mapa, bandeja), en ese orden | crates/memoria/src/corpus.rs, crates/memoria/src/motor.rs |
+| A4 | archivos markdown del onboarding (formato AI Brain Starter) | crates/memoria/src/cerebro.rs |
 | A3 | permisos entre áreas | crates/memoria/src/permisos.rs |
 | W1 | componentes compartidos | crates/web/src/components.rs |
 | W2 | bienvenida y entrevista | crates/web/src/pages/bienvenida.rs, entrevista.rs |
 | W3 | mapa vivo | crates/web/src/pages/mapa.rs |
 | W4 | permisos y primer día | crates/web/src/pages/permisos.rs, primer_dia.rs |
 | W5 | casos de uso | crates/web/src/pages/enfriandose.rs, visita.rs, descuento.rs |
-| W6 | Pregúntale | crates/web/src/pages/preguntale.rs |
+| W6 | Pregúntale e Inicio (Home con Bandeja) | crates/web/src/pages/preguntale.rs, inicio.rs |
 | R1 | investigación del material de Mycelium | ../fuentes/RESUMEN.md |
 | T1 | tema adaptativo al fondo (contraste garantizado) | crates/memoria/src/tema.rs |
 | W7 | fondo elegible, subir imagen, aplicar tema | crates/web/src/fondo.rs |
-Modelos: A1, A2, A3, T1 y R1 en Sonnet (lógica y datos). W1 a W7 en Opus 5.5 (todo lo que se ve). El diseño visual lo decide el coordinador (Opus 5.5).
+Modelos: A12, A3, A4, T1 y R1 en Sonnet (lógica y datos). W1 a W7 en Opus 5.5 (todo lo que se ve). El diseño visual lo decide el coordinador (Opus 5.5).
 Coordinador (sesión principal): este índice, CONCEPTO, CONTRATOS, style/main.css, integración, diseño visual, revisión, deploy.
 
 ## Estado

@@ -15,7 +15,8 @@ use leptos_meta::{Title, provide_meta_context};
 use leptos_router::components::{Route, Router, Routes};
 use leptos_router::path;
 use pages::{
-    Bienvenida, Descuento, Enfriandose, Entrevista, Mapa, Permisos, Preguntale, PrimerDia, Visita,
+    Bienvenida, Descuento, Enfriandose, Entrevista, Inicio, Mapa, Permisos, Preguntale, PrimerDia,
+    Visita,
 };
 
 #[component]
@@ -29,6 +30,7 @@ fn App() -> impl IntoView {
             <Routes fallback=|| view! { <Bienvenida /> }>
                 <Route path=path!("/") view=Bienvenida />
                 <Route path=path!("/entrevista") view=Entrevista />
+                <Route path=path!("/inicio") view=Inicio />
                 <Route path=path!("/mapa") view=Mapa />
                 <Route path=path!("/permisos") view=Permisos />
                 <Route path=path!("/primer-dia") view=PrimerDia />

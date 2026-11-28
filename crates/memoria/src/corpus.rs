@@ -11,5 +11,7 @@ pub fn andina() -> Corpus {
         registros: Vec::new(),
         facturas: Vec::new(),
         pedidos: Vec::new(),
+        decisiones: Vec::new(),
+        documentos: Vec::new(),
     }
 }

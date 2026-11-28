@@ -10,6 +10,7 @@ pub enum Area {
     Operaciones,
     Marketing,
     Legal,
+    Personas,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,7 +20,10 @@ pub enum Fuente {
     Drive,
     Calendar,
     Slack,
-    HojaClientes,
+    /// Reunión o llamada transcrita (cita con "minuto N").
+    Reunion,
+    /// Única fuente sin conectar en el demo.
+    Zoom,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +43,45 @@ pub struct Cliente {
     pub contacto_rol: String,
     pub ciudad: String,
     pub canal_preferido: Fuente,
+    pub etapa: Etapa,
+    /// Valor de la oportunidad o del cliente, en pesos.
+    pub valor: u64,
+    pub ultimo_contacto: Fecha,
+    /// true si el cliente NO está en el material de Mycelium (lo añadimos nosotros).
+    pub nuestro: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Etapa {
+    Contacto,
+    Propuesta,
+    Negociacion,
+    Ganado,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decision {
+    pub id: String,
+    pub titulo: String,
+    pub fecha: Fecha,
+    /// Por ejemplo "Comité semanal".
+    pub origen: String,
+    pub minuto: Option<u16>,
+    pub area: Area,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Documento {
+    pub id: String,
+    pub nombre: String,
+    /// Por ejemplo "Drive > Ventas".
+    pub ruta: String,
+    /// Por ejemplo "Al día" o "Vence en 22 días".
+    pub estado: String,
+    pub tono: Tono,
+    pub actualizado: Option<Fecha>,
+    /// Honguito que lo cuida.
+    pub honguito: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +126,8 @@ pub struct Corpus {
     pub registros: Vec<Registro>,
     pub facturas: Vec<Factura>,
     pub pedidos: Vec<Pedido>,
+    pub decisiones: Vec<Decision>,
+    pub documentos: Vec<Documento>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,4 +278,24 @@ pub struct ReglaCompartir {
     pub dueno_id: String,
     pub estado: EstadoRegla,
     pub por_que: String,
+    /// Quién revisa y registra la regla (Amanita).
+    pub revisa: String,
+}
+
+/// Una línea del registro de Amanita: "Reishi leyó la hoja de cartera".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Auditoria {
+    pub honguito: String,
+    pub que_hizo: String,
+    pub permiso: String,
+    pub cuando: String,
+}
+
+/// Un archivo markdown que el onboarding deja en el cerebro, con el formato que el AI Brain Starter ya lee.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArchivoCerebro {
+    /// Ruta relativa en el vault, por ejemplo "CLAUDE.md" o "CRM/Martín.md".
+    pub ruta: String,
+    pub para_que: String,
+    pub contenido: String,
 }

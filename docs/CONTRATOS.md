@@ -96,3 +96,16 @@ Fondos predefinidos (css como gradientes, sin imágenes externas; muestras = los
 #[component] pub fn SelectorFondo() -> impl IntoView  // botón "Fondo" + .menu-fondo con .muestras-fondo (8 predefinidos), .subir-fondo (input file de imagen) y nota de contraste ("Contraste mínimo 4.5:1 garantizado")
 pub fn aplicar_tema(t: &memoria::tema::Tema)  // escribe variables_css en document.documentElement.style
 Imagen subida: FileReader a data URL, se dibuja reducida a 48x48 en un canvas fuera de pantalla, se toman todos los píxeles como muestras (más una rejilla de 6x6 para los extremos) y se llama tema_para. La imagen se guarda reducida (máx. 1920 px, JPEG 0.82) en localStorage "fondo" y se restaura al abrir; si localStorage falla, sigue sin guardar y sin romper. Lo predefinido se guarda por id.
+
+
+## Cambios v2 (coordinador, tras RESUMEN.md de R1). Ya están en el código de model.rs.
+- Area: + Personas. Fuente: + Reunion (cita "minuto N"), + Zoom (sin conectar); HojaClientes eliminado.
+- Cliente: + etapa: Etapa {Contacto, Propuesta, Negociacion, Ganado}, + valor: u64, + ultimo_contacto: Fecha, + nuestro: bool (true si no está en el material de Mycelium).
+- Corpus: + decisiones: Vec<Decision>, + documentos: Vec<Documento>.
+- ReglaCompartir: + revisa: String ("Amanita"). Nuevos: Auditoria {honguito, que_hizo, permiso, cuando}, ArchivoCerebro {ruta, para_que, contenido}.
+- Formato de Cita.ubicacion: "Drive > Ventas > Lista de precios 2026", "Llamada con Paula, 23 de noviembre (minuto 14)", "Correo de Martín Rey, 12 de noviembre", "Manual del colaborador 2026, página 12".
+- motor.rs: + pub fn bandeja(c: &Corpus, hoy: Fecha) -> Vec<Accion>
+- permisos.rs: + pub fn registro_auditoria(reglas: &[ReglaCompartir]) -> Vec<Auditoria>
+- cerebro.rs (NUEVO, A4): pub fn archivos_onboarding(c: &Corpus, respuestas: &[(u8, String)], fuentes: &[Fuente], reglas: &[ReglaCompartir], hoy: Fecha) -> Vec<ArchivoCerebro>
+- Ruta nueva "/inicio" (pages/inicio.rs, W6): el Home de Mycelium para Sofía con la Bandeja.
+- Datos y textos: los de docs/CONCEPTO.md v2. Los textos de botones de borrador: "Dejar en borradores de Gmail" / "Dejar listo en WhatsApp", "Corregir", "Descartar".

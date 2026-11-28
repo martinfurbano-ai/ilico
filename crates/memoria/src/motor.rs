@@ -2,7 +2,7 @@
 
 use crate::fecha::Fecha;
 use crate::model::{
-    Brief, ClienteFrio, Corpus, DecisionDescuento, Fuente, Hallazgo, Mapa, ReglaCompartir,
+    Accion, Brief, ClienteFrio, Corpus, DecisionDescuento, Fuente, Hallazgo, Mapa, ReglaCompartir,
     Respuesta,
 };
 
@@ -69,6 +69,11 @@ pub fn mapa_parcial(_c: &Corpus, _fuentes_conectadas: &[Fuente]) -> Mapa {
         conteos: Vec::new(),
         donde_vive: Vec::new(),
     }
+}
+
+// STUB: lo implementa A2. Lo que espera el sí de Sofía en su Home (borradores de Truffle y pedidos entre áreas).
+pub fn bandeja(_c: &Corpus, _hoy: Fecha) -> Vec<Accion> {
+    Vec::new()
 }
 
 #[cfg(test)]
