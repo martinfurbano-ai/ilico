@@ -205,7 +205,7 @@ fn vista_trozos(trozos: Vec<Trozo>) -> impl IntoView {
             Trozo::Negrita(s) => view! { <strong>{s}</strong> }.into_any(),
             Trozo::Cursiva(s) => view! { <em>{s}</em> }.into_any(),
             Trozo::Enlace(s) => {
-                view! { <span class="mono" style="color: var(--acento)">{s}</span> }.into_any()
+                view! { <span class="mono" style="color: var(--acento-texto, var(--acento))">{s}</span> }.into_any()
             }
         })
         .collect_view()

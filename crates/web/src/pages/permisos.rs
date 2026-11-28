@@ -19,8 +19,8 @@ use crate::components::{
 };
 use crate::estado::EstadoApp;
 
-/// Lo que tarda el "sí" simulado del dueño del dato.
-const ESPERA_BANDEJA_MS: u64 = 1400;
+// Lo que tarda el "sí" simulado del dueño del dato (compartido con Descuento).
+use crate::estado::ESPERA_BANDEJA_MS;
 /// Id de la persona que es Sofía en el corpus: sus reglas no pasan por la Bandeja de nadie.
 const ID_SOFIA: &str = "sofia";
 const RUTA_SIGUIENTE: &str = "/primer-dia";
@@ -337,19 +337,6 @@ fn boton_descuento(desde: Option<&str>, reglas: &[ReglaCompartir]) -> Option<&'s
         return Some(TEXTO_VOLVER_A_DESCUENTO);
     }
     cartera_abierta(reglas).then_some(TEXTO_VER_DESCUENTO)
-}
-
-/// El botón a /descuento dentro de la tarjeta de una regla: solo la de la cartera, con la misma
-/// lógica que el de "Tu avance" (con `?desde=descuento` solo "Volver a Descuento").
-fn boton_descuento_en_regla(
-    id: &str,
-    desde: Option<&str>,
-    reglas: &[ReglaCompartir],
-) -> Option<&'static str> {
-    if id != ID_REGLA_CARTERA {
-        return None;
-    }
-    boton_descuento(desde, reglas)
 }
 
 /// El aviso de arriba (con el botón a Descuento) solo importa al aprobar la cartera: con las demás
@@ -764,9 +751,6 @@ fn FilaRegla(
     };
     let sofia_decide = inicial.dueno_id == ID_SOFIA;
     let ancla = ancla_de_regla(&id);
-    let navegar = use_navigate();
-    let consulta = use_query_map();
-    let ir_a_descuento = Callback::new(move |()| navegar(RUTA_DESCUENTO, Default::default()));
     let dato = inicial.dato.clone();
     let area_a = nombre_area(inicial.a);
 
@@ -850,7 +834,6 @@ fn FilaRegla(
         let dueno = dueno.clone();
         let dato = dato.clone();
         let ordenar = ordenar.clone();
-        let id = id.clone();
         move || {
             let r = regla.get()?;
             if esta_en_bandeja.get() {
@@ -885,32 +868,15 @@ fn FilaRegla(
                     />
                 }
                 .into_any(),
-                EstadoRegla::Aprobada => {
-                    let desde = consulta.read().get("desde");
-                    let texto_descuento = estado
-                        .reglas
-                        .with(|rs| boton_descuento_en_regla(&id, desde.as_deref(), rs));
-                    view! {
-                        <BotonRegla
-                            texto="Dejar de compartir".to_string()
-                            aria=format!("Dejar de compartir: {dato}")
-                            variante=Variante::Fantasma
-                            al_hacer_clic=cerrar
-                        />
-                        {texto_descuento
-                            .map(|texto| {
-                                view! {
-                                    <BotonRegla
-                                        texto=texto.to_string()
-                                        aria=format!("{texto}: {dato}")
-                                        variante=Variante::Secundario
-                                        al_hacer_clic=ir_a_descuento
-                                    />
-                                }
-                            })}
-                    }
-                    .into_any()
+                EstadoRegla::Aprobada => view! {
+                    <BotonRegla
+                        texto="Dejar de compartir".to_string()
+                        aria=format!("Dejar de compartir: {dato}")
+                        variante=Variante::Fantasma
+                        al_hacer_clic=cerrar
+                    />
                 }
+                .into_any(),
                 EstadoRegla::Rechazada => view! {
                     <BotonRegla
                         texto="Volver a pedirlo".to_string()
@@ -1243,40 +1209,6 @@ mod pruebas {
         assert!(!debe_desplazar_al_aviso("fin-ventas-nomina"));
         assert!(!debe_desplazar_al_aviso("rrhh-manual"));
         assert!(!debe_desplazar_al_aviso(""));
-    }
-
-    #[test]
-    fn el_boton_de_descuento_tambien_sale_en_la_regla_de_cartera_y_solo_ahi() {
-        let aprobada = aprobar(&reglas_propuestas(), "fin-ventas-cartera");
-        assert_eq!(
-            boton_descuento_en_regla("fin-ventas-cartera", None, &aprobada),
-            Some("Ver el descuento de Café Altura")
-        );
-        assert_eq!(
-            boton_descuento_en_regla("fin-ventas-cartera", Some("descuento"), &aprobada),
-            Some("Volver a Descuento"),
-            "con ?desde=descuento solo Volver a Descuento"
-        );
-        assert_eq!(
-            boton_descuento_en_regla("fin-ventas-margenes", None, &aprobada),
-            None,
-            "otra regla no lo lleva"
-        );
-        assert_eq!(
-            boton_descuento_en_regla("fin-ventas-cartera", None, &reglas_propuestas()),
-            None,
-            "sin aprobar"
-        );
-        let cerrada = rechazar(&reglas_propuestas(), "fin-ventas-cartera");
-        assert_eq!(
-            boton_descuento_en_regla("fin-ventas-cartera", None, &cerrada),
-            None
-        );
-        let en_nunca = con_nivel(&aprobada, "fin-ventas-cartera", Nivel::Nunca);
-        assert_eq!(
-            boton_descuento_en_regla("fin-ventas-cartera", None, &en_nunca),
-            None
-        );
     }
 
     #[test]

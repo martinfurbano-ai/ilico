@@ -138,6 +138,11 @@ fn alerta_vigente(alerta: bool, texto: &str) -> bool {
     alerta && texto.trim().is_empty()
 }
 
+/// Cada pregunta nueva (formulario, sugerencia o barra de arriba) apaga la alerta de la ayuda.
+fn alerta_tras_preguntar(_previa: bool) -> bool {
+    false
+}
+
 /// Qué queda escrito en el campo cuando cambia la pregunta de la URL: nada. La pregunta ya está
 /// en el hilo, venga del formulario, de una sugerencia o de la barra de arriba.
 fn campo_tras_preguntar() -> String {
@@ -330,6 +335,7 @@ pub fn Preguntale() -> impl IntoView {
     Effect::new(move |_| {
         reintento.track();
         derivada.set(false);
+        alerta.set(alerta_tras_preguntar(alerta.get_untracked()));
         ap.aviso.set(None);
         let Some(pregunta) = consulta.get() else {
             texto.set(String::new());
@@ -472,7 +478,11 @@ pub fn Preguntale() -> impl IntoView {
                 let clase = clase_ayuda(texto.with(|t| alerta_vigente(alerta.get(), t)));
                 ayuda
                     .get()
-                    .map(|a| view! { <p class=clase id="ayuda-pregunta">{a}</p> })
+                    .map(|a| view! {
+                        <p class=clase id="ayuda-pregunta" role="status">
+                            {a}
+                        </p>
+                    })
             }}
             <div class="pila" aria-live="polite" aria-busy=ocupado>
                 {contenido}
@@ -690,6 +700,49 @@ mod pruebas_a19 {
     #[test]
     fn la_ayuda_no_lleva_raya_larga() {
         assert!(!TEXTO_AYUDA_VACIO.contains('\u{2014}'));
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a24 {
+    use super::*;
+
+    #[test]
+    fn una_pregunta_nueva_apaga_la_alerta() {
+        assert!(!alerta_tras_preguntar(true));
+        assert!(!alerta_tras_preguntar(false));
+    }
+
+    #[test]
+    fn toque_vacio_y_luego_una_sugerencia_no_deja_la_ayuda_bajo_la_respuesta() {
+        // Toque en Preguntar con el campo vacío: la alerta se enciende y la ayuda sale.
+        let alerta = match evaluar_envio("") {
+            Envio::Vacio => true,
+            Envio::Pregunta(_) => false,
+        };
+        assert!(alerta);
+        assert!(ayuda_a_mostrar("", alerta, false).is_some());
+        // Después se elige una sugerencia: la pregunta nueva apaga la alerta.
+        let alerta = alerta_tras_preguntar(alerta);
+        let en_reposo = false;
+        assert_eq!(
+            ayuda_a_mostrar(&campo_tras_preguntar(), alerta, en_reposo),
+            None
+        );
+    }
+
+    #[test]
+    fn el_aviso_de_la_ayuda_es_una_region_de_estado_para_el_lector_de_pantalla() {
+        let fuente = include_str!("preguntale.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        let linea = sin_pruebas
+            .lines()
+            .find(|l| l.contains("id=\"ayuda-pregunta\""))
+            .unwrap_or_default();
+        assert!(
+            linea.contains("role=\"status\""),
+            "falta role=status: {linea}"
+        );
     }
 }
 

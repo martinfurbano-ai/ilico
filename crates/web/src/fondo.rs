@@ -49,7 +49,7 @@ const CALIDAD_JPEG: f64 = 0.82;
 const TIPO_JPEG: &str = "image/jpeg";
 const SELECTOR_RAIZ: &str = ".selector-fondo";
 
-const NOTA_CONTRASTE: &str = "El texto se ajusta solo para leerse con contraste 4.5:1 o más.";
+const NOTA_CONTRASTE: &str = "El texto cambia de color solo para que siempre se lea bien.";
 const AVISO_AJUSTANDO: &str = "Ajustando los colores a tu imagen...";
 const AVISO_NO_ES_IMAGEN: &str = "Ese archivo no es una imagen. Se mantiene el fondo anterior.";
 const AVISO_NO_ABRE: &str = "No se pudo abrir esa imagen. Se mantiene el fondo anterior.";
@@ -723,6 +723,14 @@ pub fn SelectorFondo() -> impl IntoView {
 
 #[cfg(test)]
 mod pruebas {
+    #[test]
+    fn la_nota_de_contraste_no_habla_de_numeros() {
+        assert_eq!(
+            super::NOTA_CONTRASTE,
+            "El texto cambia de color solo para que siempre se lea bien."
+        );
+    }
+
     use super::*;
 
     fn rgb(r: u8, g: u8, b: u8) -> Rgb {

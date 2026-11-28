@@ -147,14 +147,29 @@ pub fn Bienvenida() -> impl IntoView {
         aviso.set(AVISO_REINICIO_CANCELADO.to_string());
         enfocar_luego(aviso_ref);
     });
-    let al_teclear = move |e: leptos::ev::KeyboardEvent| {
-        if cierra_la_confirmacion(&e.key(), confirmando.get_untracked()) {
-            e.prevent_default();
-            confirmando.set(false);
-            aviso.set(AVISO_REINICIO_CANCELADO.to_string());
-            enfocar_boton_luego(fila_reinicio);
+    // Escape se escucha en la ventana mientras se confirma: el foco puede estar en cualquier parte.
+    let escucha = StoredValue::new_local(None::<WindowListenerHandle>);
+    let quitar_escucha = move || {
+        if let Some(handle) = escucha.try_update_value(|h| h.take()).flatten() {
+            handle.remove();
         }
     };
+    Effect::new(move |_| {
+        quitar_escucha();
+        if !confirmando.get() {
+            return;
+        }
+        let handle = window_event_listener(leptos::ev::keydown, move |e| {
+            if cierra_la_confirmacion(&e.key(), confirmando.get_untracked()) {
+                e.prevent_default();
+                confirmando.set(false);
+                aviso.set(AVISO_REINICIO_CANCELADO.to_string());
+                enfocar_boton_luego(fila_reinicio);
+            }
+        });
+        escucha.set_value(Some(handle));
+    });
+    on_cleanup(quitar_escucha);
     // El reinicio total solo ocurre aquí, después de confirmar.
     let empezar_de_nuevo = Callback::new(move |_| {
         estado.reiniciar_sesion();
@@ -173,7 +188,6 @@ pub fn Bienvenida() -> impl IntoView {
                             class="pila"
                             role="group"
                             aria-label="Confirmar reinicio"
-                            on:keydown=al_teclear
                         >
                             <p class="texto" tabindex="-1" style=SIN_ARO node_ref=pregunta_ref>
                                 {PREGUNTA_REINICIO}
@@ -373,6 +387,15 @@ mod pruebas_a22 {
         assert!(!cierra_la_confirmacion("Escape", false));
         assert!(!cierra_la_confirmacion("Enter", true));
         assert!(!cierra_la_confirmacion("a", true));
+    }
+
+    #[test]
+    fn escape_se_escucha_en_la_ventana_y_el_oyente_se_quita() {
+        let fuente = include_str!("bienvenida.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(sin_pruebas.contains("window_event_listener(leptos::ev::keydown"));
+        assert!(sin_pruebas.contains(".remove()"));
+        assert!(!sin_pruebas.contains("on:keydown=al_teclear"));
     }
 
     #[test]

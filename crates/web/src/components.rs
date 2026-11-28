@@ -417,11 +417,26 @@ pub fn Cifra(
 // Fuentes
 // ---------------------------------------------------------------------------
 
+/// El detalle mono de una cita solo se muestra si dice algo nuevo.
+fn detalle_visible(ubicacion: &str, detalle: &str) -> Option<String> {
+    let normal = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let d = normal(detalle);
+    if d.is_empty() || normal(ubicacion).contains(&d) || d.contains(&normal(ubicacion)) {
+        return None;
+    }
+    Some(detalle.trim().to_string())
+}
+
 /// Una cita: ícono de la fuente, ubicación y, en mono, el detalle (minuto, página, fragmento).
 #[component]
 pub fn ChipFuente(cita: Cita) -> impl IntoView {
     let nombre = nombre_fuente(cita.fuente);
-    let detalle = (!cita.detalle.trim().is_empty()).then_some(cita.detalle);
+    let detalle = detalle_visible(&cita.ubicacion, &cita.detalle);
     view! {
         <span class="chip-fuente">
             <Icono forma=Forma::DeFuente(cita.fuente) pequeno=true nombre=nombre.to_string() />
@@ -918,6 +933,29 @@ pub fn AppShell(children: Children) -> impl IntoView {
 
 #[cfg(test)]
 mod pruebas {
+    #[test]
+    fn detalle_visible_oculta_lo_que_repite_la_ubicacion() {
+        use super::detalle_visible;
+        assert_eq!(
+            detalle_visible(
+                "Tu forma de escribir, aprendida de 340 correos",
+                "Tu forma de escribir"
+            ),
+            None
+        );
+        assert_eq!(
+            detalle_visible("Tu forma de escribir", "TU FORMA, DE ESCRIBIR."),
+            None
+        );
+        assert_eq!(detalle_visible("Tu forma", "Tu forma de escribir"), None);
+        assert_eq!(
+            detalle_visible("Reunión de ventas", "min 14:20"),
+            Some("min 14:20".to_string())
+        );
+        assert_eq!(detalle_visible("Reunión", "   "), None);
+        assert_eq!(detalle_visible("Reunión", ""), None);
+    }
+
     use super::*;
     use memoria::fecha::Fecha;
     use memoria::model::Etapa;

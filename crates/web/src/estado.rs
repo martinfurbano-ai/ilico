@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 pub const CLAVE_SESION: &str = "ilico.sesion.v1";
 /// Version del formato guardado. Si cambia, lo guardado con otra version se ignora.
 const VERSION_SESION: u64 = 1;
+/// Lo que tarda el "si" simulado del dueno de un dato (la Bandeja de Martin). Lo usan /descuento y /permisos.
+pub const ESPERA_BANDEJA_MS: u64 = 1400;
 /// Las preguntas de la entrevista van de 1 a 5.
 const PREGUNTAS: std::ops::RangeInclusive<u8> = 1..=5;
 
@@ -354,6 +356,9 @@ pub struct EstadoApp {
     pub acciones_aprobadas: RwSignal<Vec<String>>,
     /// Ids de acciones descartadas.
     pub acciones_descartadas: RwSignal<Vec<String>>,
+    /// Ids de pedidos que esperan el "si" simulado de su dueno. No se guarda: al recargar, el
+    /// pedido vuelve a su estado anterior.
+    pub esperando_si: RwSignal<Vec<String>>,
 }
 
 impl EstadoApp {
@@ -371,6 +376,7 @@ impl EstadoApp {
             fuentes_conectadas: RwSignal::new(sesion.fuentes),
             acciones_aprobadas: RwSignal::new(sesion.acciones_aprobadas),
             acciones_descartadas: RwSignal::new(sesion.acciones_descartadas),
+            esperando_si: RwSignal::new(Vec::new()),
         }
     }
 
@@ -418,6 +424,7 @@ impl EstadoApp {
         self.reglas.set(nueva.reglas);
         self.acciones_aprobadas.set(nueva.acciones_aprobadas);
         self.acciones_descartadas.set(nueva.acciones_descartadas);
+        self.esperando_si.set(Vec::new());
     }
 
     /// Vuelve todo al principio y borra lo guardado: respuestas y fuentes de la entrevista,
@@ -431,6 +438,7 @@ impl EstadoApp {
         self.fuentes_conectadas.set(inicial.fuentes);
         self.acciones_aprobadas.set(inicial.acciones_aprobadas);
         self.acciones_descartadas.set(inicial.acciones_descartadas);
+        self.esperando_si.set(Vec::new());
         borrar_guardado();
     }
 }
@@ -744,6 +752,21 @@ mod tests {
             Sesion::inicial().con_permisos_reiniciados(),
             Sesion::inicial()
         );
+    }
+
+    #[test]
+    fn los_reinicios_cortan_las_esperas_de_si_pendientes() {
+        let dueno = Owner::new();
+        dueno.with(|| {
+            let estado = EstadoApp::desde_sesion(con_cambios());
+            estado.esperando_si.set(vec!["a".to_string()]);
+            estado.reiniciar_permisos();
+            assert!(estado.esperando_si.get().is_empty(), "reinicio de permisos");
+            estado.esperando_si.set(vec!["a".to_string()]);
+            estado.reiniciar_sesion();
+            assert!(estado.esperando_si.get().is_empty(), "reinicio total");
+            assert!(!texto_a_guardar(&estado.sesion()).is_some_and(|t| t.contains("esperando")));
+        });
     }
 
     #[test]

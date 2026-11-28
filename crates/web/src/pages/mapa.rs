@@ -450,7 +450,7 @@ fn id_de_fuente(m: &MapaDatos, fuente: Fuente) -> Option<String> {
 /// conectadas (Sofía solo decide si las usa); solo las demás (Zoom) están sin conectar.
 fn nota_sin_usar(fuente: Fuente) -> &'static str {
     if CONECTADAS_POR_LAURA.contains(&fuente) {
-        "Conectada, no la usas"
+        "No la usas"
     } else {
         "Sin conectar"
     }
@@ -875,7 +875,7 @@ mod pruebas {
     fn una_fuente_de_laura_que_sofia_no_marco_no_dice_sin_conectar() {
         for f in CONECTADAS_POR_LAURA {
             let nota = nota_sin_usar(f);
-            assert_eq!(nota, "Conectada, no la usas", "{f:?}");
+            assert_eq!(nota, "No la usas", "{f:?}");
             assert!(!nota.contains("Sin conectar"));
         }
         assert_eq!(nota_sin_usar(Fuente::Zoom), "Sin conectar");

@@ -5,7 +5,9 @@
 //! el sí de Martín (finanzas) por la Bandeja. Si la cartera no está compartida, la pantalla lo
 //! dice y no muestra ningún monto. Todo color sale de las clases de main.css.
 
-use leptos::prelude::*;
+use std::time::Duration;
+
+use leptos::{html, prelude::*};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use memoria::fecha::{Fecha, HOY};
@@ -14,17 +16,18 @@ use memoria::model::{
     Fuente, Nivel, ReglaCompartir, TipoAccion, Tono,
 };
 use memoria::motor::evaluar_descuento;
-use memoria::permisos::nivel_para;
+use memoria::permisos::{aprobar, nivel_para};
+use wasm_bindgen::JsCast;
 
 use super::enfriandose::{
-    AccionRevisable, Revision, canal_texto, clase_tono, dias_texto, legible, pct_texto, pesos,
-    revision_de, sin_correo, usar_listo,
+    AccionRevisable, Revision, canal_texto, clase_tono, con_id, dias_texto, legible, pct_texto,
+    pesos, revision_de, sin_correo, sin_id, usar_listo,
 };
 use super::visita::Puntos;
 use crate::components::{
     AppShell, ChipFuente, DeDondeSalio, Encabezado, Estado, Fila, Pensando, Tarjeta,
 };
-use crate::estado::EstadoApp;
+use crate::estado::{ESPERA_BANDEJA_MS, EstadoApp};
 
 /// El caso del demo: Café Altura pide 8 %.
 const NOMBRE_CLIENTE: &str = "Altura";
@@ -103,14 +106,7 @@ fn tono_factura(linea: &LineaFactura) -> (Tono, &'static str) {
 
 /// Por qué Ventas no ve la cartera, según en qué va la regla de Finanzas a Ventas.
 fn motivo_bloqueo(reglas: &[ReglaCompartir]) -> String {
-    let estado = reglas
-        .iter()
-        .find(|r| {
-            r.de == Area::Finanzas
-                && r.a == Area::Ventas
-                && r.dato.to_lowercase().contains(DATO_CARTERA)
-        })
-        .map(|r| r.estado);
+    let estado = regla_de_cartera(reglas).map(|r| r.estado);
     match estado {
         Some(EstadoRegla::Propuesta) => {
             "Celia propuso compartirla, pero Finanzas todavía no dice que sí.".to_string()
@@ -198,6 +194,134 @@ fn recomendado_texto(pct: u8, cartera_visible: bool) -> (String, Tono) {
         return ("Ninguno".to_string(), Tono::Riesgo);
     }
     ("Aún no".to_string(), Tono::Atencion)
+}
+
+// ---------------------------------------------------------------------------
+// Espera del "sí" de Martín cuando la cartera no está compartida
+// ---------------------------------------------------------------------------
+
+/// Lo que dice el aviso de arriba mientras Martín (finanzas) mira el pedido.
+const AVISO_ESPERA: &str = "Martín (finanzas) está mirando tu pedido";
+
+/// Qué hacer con un pedido de la cartera según en qué va.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PasoEspera {
+    Nada,
+    /// Empezar la espera simulada del sí de Martín.
+    Iniciar,
+    /// El pedido quedó mandado en una visita anterior y ya no hay espera: volver a como estaba.
+    Limpiar,
+}
+
+/// La cartera tal como la comparte Finanzas con Ventas, si existe esa regla.
+fn regla_de_cartera(reglas: &[ReglaCompartir]) -> Option<&ReglaCompartir> {
+    reglas.iter().find(|r| {
+        r.de == Area::Finanzas
+            && r.a == Area::Ventas
+            && r.dato.to_lowercase().contains(DATO_CARTERA)
+    })
+}
+
+/// El id del pedido que pide la cartera a Martín: solo existe mientras la cartera está cerrada.
+fn pedido_de_cartera(decision: &DecisionDescuento, nivel: Nivel) -> Option<String> {
+    if nivel != Nivel::Nunca {
+        return None;
+    }
+    decision
+        .borrador
+        .as_ref()
+        .filter(|b| b.tipo == TipoAccion::PedirAprobacion)
+        .map(|b| b.id.clone())
+}
+
+/// Qué toca hacer: arrancar la espera cuando el pedido se manda con la cartera cerrada, o
+/// limpiar el pedido si se encuentra mandado al abrir la pantalla sin que haya espera.
+fn paso_espera(
+    pedido_mandado: bool,
+    cartera_visible: bool,
+    esperando: bool,
+    al_abrir: bool,
+) -> PasoEspera {
+    if !pedido_mandado || cartera_visible || esperando {
+        return PasoEspera::Nada;
+    }
+    if al_abrir {
+        return PasoEspera::Limpiar;
+    }
+    PasoEspera::Iniciar
+}
+
+/// Lo que cambia cuando llega el sí simulado de Martín.
+#[derive(Clone, Debug, PartialEq)]
+struct FinEspera {
+    reglas: Vec<ReglaCompartir>,
+    esperando: Vec<String>,
+    aprobadas: Vec<String>,
+}
+
+/// Llega el sí: la regla de la cartera queda aprobada, el pedido sale de la espera y de las
+/// acciones aprobadas (el número nuevo trae su propio pedido). None si ya no se esperaba (hubo
+/// un reinicio). Devuelve valores nuevos.
+fn terminar_espera(
+    reglas: &[ReglaCompartir],
+    esperando: &[String],
+    aprobadas: &[String],
+    id: &str,
+) -> Option<FinEspera> {
+    if !esperando.iter().any(|e| e == id) {
+        return None;
+    }
+    let reglas = match regla_de_cartera(reglas) {
+        Some(r) if r.estado == EstadoRegla::Propuesta => aprobar(reglas, &r.id),
+        _ => reglas.to_vec(),
+    };
+    Some(FinEspera {
+        reglas,
+        esperando: sin_id(esperando, id),
+        aprobadas: sin_id(aprobadas, id),
+    })
+}
+
+/// Sigue el pedido de la cartera: al mandarlo arranca la espera del sí de Martín, y si al abrir la
+/// pantalla aparece mandado sin espera (se recargó a mitad), lo deja como estaba antes de mandarlo.
+fn vigilar_espera(estado: EstadoApp, id: String, cartera_visible: bool) {
+    Effect::new(move |previo: Option<()>| {
+        let mandado = estado
+            .acciones_aprobadas
+            .with(|a| a.iter().any(|x| x == &id));
+        let esperando = estado.esperando_si.with(|e| e.iter().any(|x| x == &id));
+        match paso_espera(mandado, cartera_visible, esperando, previo.is_none()) {
+            PasoEspera::Nada => {}
+            PasoEspera::Limpiar => estado.acciones_aprobadas.update(|a| *a = sin_id(a, &id)),
+            PasoEspera::Iniciar => {
+                estado.esperando_si.update(|e| *e = con_id(e, &id));
+                let id = id.clone();
+                set_timeout(
+                    move || llega_el_si(estado, &id),
+                    Duration::from_millis(ESPERA_BANDEJA_MS),
+                );
+            }
+        }
+    });
+}
+
+/// Pasó la espera: Martín dijo que sí a la cartera. Todo se aplica al estado compartido, así la
+/// pantalla se actualiza sola. Si hubo un reinicio mientras tanto, no hace nada.
+fn llega_el_si(estado: EstadoApp, id: &str) {
+    let (Some(reglas), Some(esperando), Some(aprobadas)) = (
+        estado.reglas.try_get_untracked(),
+        estado.esperando_si.try_get_untracked(),
+        estado.acciones_aprobadas.try_get_untracked(),
+    ) else {
+        return;
+    };
+    let Some(fin) = terminar_espera(&reglas, &esperando, &aprobadas, id) else {
+        return;
+    };
+    // El pedido sale de las aprobadas antes de que la regla cambie, para que no se reabra la espera.
+    let _ = estado.acciones_aprobadas.try_set(fin.aprobadas);
+    let _ = estado.esperando_si.try_set(fin.esperando);
+    let _ = estado.reglas.try_set(fin.reglas);
 }
 
 fn cita_decision(decision: &Decision) -> Cita {
@@ -355,6 +479,10 @@ fn SinDecision() -> impl IntoView {
 fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
     let estado = EstadoApp::usar();
     let visible = nivel != Nivel::Nunca;
+    let id_pedido_cartera = pedido_de_cartera(&decision, nivel);
+    if let Some(id) = id_pedido_cartera.clone() {
+        vigilar_espera(estado, id, visible);
+    }
     let nombre = decision.cliente.nombre.clone();
     let cartera = visible.then(|| {
         estado.corpus.with_value(|c| {
@@ -414,19 +542,23 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
     view! {
         <div class="dos-columnas">
             <div class="pila">
-                {(!visible).then(|| view! { <CarteraBloqueada nombre=nombre.clone() /> })}
+                {(!visible)
+                    .then(|| {
+                        view! { <CarteraBloqueada nombre=nombre.clone() pedido_id=id_pedido_cartera.clone() /> }
+                    })}
                 <Veredicto decision=decision.clone() cartera_visible=visible />
                 {atajo.map(|(accion, texto)| view! { <AtajoPaso accion=accion texto=texto /> })}
                 {hay_pasos
                     .then(|| {
                         view! {
-                            <Tarjeta titulo="Lo que sigue".to_string()>
+                            <section class="tarjeta subir" aria-labelledby=ID_LO_QUE_SIGUE>
+                                <h2 class="titulo-m" id=ID_LO_QUE_SIGUE tabindex="-1" style="outline: none">"Lo que sigue"</h2>
                                 {paso_pedido} {separador.then(|| view! { <hr class="separador" /> })}
                                 {paso_mensaje}
                                 <p class="texto-3">
                                     "Nada sale sin tu sí. Mycelium deja borradores y pedidos: tú envías."
                                 </p>
-                            </Tarjeta>
+                            </section>
                         }
                     })}
             </div>
@@ -481,6 +613,39 @@ fn Veredicto(decision: DecisionDescuento, cartera_visible: bool) -> impl IntoVie
     }
 }
 
+/// Id del título de "Lo que sigue": a donde va el foco cuando el atajo del teléfono se resuelve.
+const ID_LO_QUE_SIGUE: &str = "lo-que-sigue-titulo";
+
+/// ¿El atajo acaba de resolverse? Solo al pasar de pendiente a resuelto el foco se mueve.
+fn debe_mover_foco(antes_pendiente: bool, ahora_pendiente: bool) -> bool {
+    antes_pendiente && !ahora_pendiente
+}
+
+/// Lleva el foco al título de "Lo que sigue" y lo trae a la vista, cuando la vista ya se pintó.
+/// Solo si el atajo se ve (teléfono): en computadora el atajo está oculto y no se toca el foco.
+fn enfocar_lo_que_sigue(atajo: NodeRef<html::Div>) {
+    set_timeout(
+        move || {
+            let visible = atajo
+                .try_get_untracked()
+                .flatten()
+                .is_some_and(|el| el.offset_parent().is_some());
+            if !visible {
+                return;
+            }
+            let Some(titulo) = document()
+                .get_element_by_id(ID_LO_QUE_SIGUE)
+                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+            else {
+                return;
+            };
+            let _ = titulo.focus();
+            titulo.scroll_into_view();
+        },
+        Duration::ZERO,
+    );
+}
+
 /// El botón del primer paso, repetido bajo la recomendación solo en teléfono y mientras la acción
 /// siga pendiente (después el resultado ya se lee en "Lo que sigue").
 #[component]
@@ -494,8 +659,17 @@ fn AtajoPaso(accion: Accion, texto: String) -> impl IntoView {
             &id,
         ) == Revision::Pendiente
     });
+    let atajo = NodeRef::<html::Div>::new();
+    // Al aprobar o descartar, el botón desaparece: el foco pasa al título de "Lo que sigue".
+    Effect::new(move |previo: Option<bool>| {
+        let ahora = pendiente.get();
+        if debe_mover_foco(previo.unwrap_or(ahora), ahora) {
+            enfocar_lo_que_sigue(atajo);
+        }
+        ahora
+    });
     view! {
-        <div class="solo-telefono">
+        <div class="solo-telefono" node_ref=atajo>
             {move || {
                 pendiente
                     .get()
@@ -527,20 +701,34 @@ fn PasoAccion(
 
 /// Finanzas no comparte la cartera: se dice por qué y cómo seguir, sin ningún monto.
 #[component]
-fn CarteraBloqueada(nombre: String) -> impl IntoView {
+fn CarteraBloqueada(nombre: String, pedido_id: Option<String>) -> impl IntoView {
     let estado = EstadoApp::usar();
     let motivo = move || estado.reglas.with(|r| motivo_bloqueo(r));
+    // Mientras Martín mira el pedido no hay nada que hacer en Permisos: solo se espera.
+    let esperando = move || {
+        pedido_id
+            .as_ref()
+            .is_some_and(|id| estado.esperando_si.with(|e| e.iter().any(|x| x == id)))
+    };
     view! {
         <Tarjeta titulo=format!("Todavía no veo la cartera de {nombre}")>
-            {move || view! { <Estado texto=motivo() tono=Tono::Atencion /> }}
-            <p class="texto-2">
-                "Sin saber cuánto debe, no puedo recomendarte un descuento firme. Pide el sí de Martín en Permisos y vuelvo con el número."
-            </p>
-            <div class="fila-h">
-                <A href="/permisos?desde=descuento" attr:class="boton boton-primario">
-                    "Ir a Permisos"
-                </A>
-            </div>
+            {move || {
+                if esperando() {
+                    return view! { <Pensando texto=AVISO_ESPERA.to_string() /> }.into_any();
+                }
+                view! {
+                    <Estado texto=motivo() tono=Tono::Atencion />
+                    <p class="texto-2">
+                        "Sin saber cuánto debe, no puedo recomendarte un descuento firme. Pide el sí de Martín en Permisos y vuelvo con el número."
+                    </p>
+                    <div class="fila-h">
+                        <A href="/permisos?desde=descuento" attr:class="boton boton-primario">
+                            "Ir a Permisos"
+                        </A>
+                    </div>
+                }
+                    .into_any()
+            }}
         </Tarjeta>
     }
 }
@@ -633,6 +821,7 @@ fn Comite(decisiones: Vec<Decision>) -> impl IntoView {
 mod pruebas {
     use super::*;
     use memoria::model::{Area, Documento, EstadoRegla, Nivel};
+    use memoria::permisos::{rechazar, reglas_propuestas};
 
     fn factura(id: &str, cliente: &str, monto: u64, vence: Fecha, pagada: bool) -> Factura {
         Factura {
@@ -982,11 +1171,184 @@ mod pruebas {
     }
 
     #[test]
+    fn el_foco_se_mueve_solo_cuando_el_atajo_pasa_de_pendiente_a_resuelto() {
+        assert!(debe_mover_foco(true, false));
+        assert!(!debe_mover_foco(true, true));
+        assert!(!debe_mover_foco(false, false));
+        assert!(!debe_mover_foco(false, true));
+    }
+
+    #[test]
+    fn el_titulo_de_lo_que_sigue_puede_recibir_el_foco() {
+        let fuente = include_str!("descuento.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        let titulo = sin_pruebas
+            .lines()
+            .find(|l| l.contains("id=ID_LO_QUE_SIGUE"))
+            .unwrap_or_default();
+        assert!(
+            titulo.contains("tabindex=\"-1\""),
+            "falta tabindex: {titulo}"
+        );
+        assert!(!ID_LO_QUE_SIGUE.contains(' '));
+    }
+
+    #[test]
     fn el_archivo_no_tiene_rayas_largas_ni_colores_fijos() {
         let fuente = include_str!("descuento.rs");
         assert!(!fuente.contains('\u{2014}'));
         for patron in [["rg", "b("], ["hs", "l("]] {
             assert!(!fuente.contains(&patron.concat()));
         }
+    }
+
+    fn cafe_altura() -> String {
+        "cafe-altura".to_string()
+    }
+
+    fn decision_con(reglas: &[ReglaCompartir]) -> DecisionDescuento {
+        evaluar_descuento(
+            &memoria::corpus::andina(),
+            &cafe_altura(),
+            PEDIDO_PCT,
+            HOY,
+            reglas,
+        )
+        .expect("Café Altura existe")
+    }
+
+    #[test]
+    fn el_pedido_de_la_cartera_solo_existe_con_la_cartera_cerrada() {
+        let cerrada = reglas_propuestas();
+        let d = decision_con(&cerrada);
+        assert_eq!(
+            pedido_de_cartera(&d, Nivel::Nunca).as_deref(),
+            Some("acc-pedir-cartera-cafe-altura")
+        );
+        let abierta = aprobar(&cerrada, "fin-ventas-cartera");
+        let d = decision_con(&abierta);
+        assert_eq!(pedido_de_cartera(&d, Nivel::Completo), None);
+        assert_eq!(pedido_de_cartera(&d, Nivel::SoloResumen), None);
+    }
+
+    #[test]
+    fn la_regla_de_cartera_se_encuentra_por_areas_y_dato() {
+        let reglas = reglas_propuestas();
+        let r = regla_de_cartera(&reglas).expect("existe");
+        assert_eq!(r.id, "fin-ventas-cartera");
+        assert_eq!(regla_de_cartera(&[]), None);
+    }
+
+    #[test]
+    fn la_espera_arranca_al_mandar_y_se_limpia_si_se_recarga() {
+        // (mandado, cartera visible, esperando, al abrir)
+        assert_eq!(paso_espera(false, false, false, false), PasoEspera::Nada);
+        assert_eq!(paso_espera(true, false, false, false), PasoEspera::Iniciar);
+        assert_eq!(paso_espera(true, false, true, false), PasoEspera::Nada);
+        assert_eq!(paso_espera(true, true, false, false), PasoEspera::Nada);
+        assert_eq!(paso_espera(true, false, false, true), PasoEspera::Limpiar);
+        assert_eq!(
+            paso_espera(true, false, true, true),
+            PasoEspera::Nada,
+            "volver a la pantalla a mitad de la espera no la corta"
+        );
+        assert_eq!(paso_espera(false, false, false, true), PasoEspera::Nada);
+    }
+
+    #[test]
+    fn pedido_mandado_sin_cartera_pasa_a_esperando_y_luego_a_cartera_aprobada_con_recomendacion() {
+        let reglas = reglas_propuestas();
+        let esperando: Vec<String> = Vec::new();
+        let d = decision_con(&reglas);
+        assert_eq!(d.recomendado_pct, 0, "sin cartera no hay número");
+        let id = pedido_de_cartera(&d, Nivel::Nunca).expect("pide la cartera");
+        let aprobadas = vec![id.clone(), "otra".to_string()];
+
+        // Se mandó el pedido: arranca la espera.
+        assert_eq!(paso_espera(true, false, false, false), PasoEspera::Iniciar);
+        let esperando = con_id(&esperando, &id);
+
+        // Pasa la espera: Martín dijo que sí.
+        let (r0, e0, a0) = (reglas.clone(), esperando.clone(), aprobadas.clone());
+        let fin = terminar_espera(&reglas, &esperando, &aprobadas, &id).expect("se esperaba");
+        assert_eq!(
+            (reglas.clone(), esperando.clone(), aprobadas.clone()),
+            (r0, e0, a0),
+            "no muta"
+        );
+        let aprobada = fin
+            .reglas
+            .iter()
+            .find(|r| r.id == "fin-ventas-cartera")
+            .expect("regla");
+        assert_eq!(aprobada.estado, EstadoRegla::Aprobada);
+        assert!(fin.esperando.is_empty());
+        assert_eq!(fin.aprobadas, vec!["otra".to_string()]);
+
+        // Con la cartera abierta la recomendación aparece sola y ya no se pide la cartera.
+        let nivel = nivel_para(&fin.reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA);
+        assert_ne!(nivel, Nivel::Nunca);
+        let despues = decision_con(&fin.reglas);
+        assert!(despues.recomendado_pct > 0, "ahora hay número");
+        assert_eq!(pedido_de_cartera(&despues, nivel), None);
+        assert_eq!(
+            paso_espera(false, true, false, false),
+            PasoEspera::Nada,
+            "ya no hay nada que esperar"
+        );
+        let (pedido, _) = acciones_de(&despues, true);
+        assert_eq!(
+            pedido.expect("pedido nuevo").id,
+            "descuento-cafe-altura-finanzas"
+        );
+    }
+
+    #[test]
+    fn un_si_que_llega_tras_un_reinicio_no_aprueba_nada() {
+        let reglas = reglas_propuestas();
+        let aprobadas = vec!["acc-pedir-cartera-cafe-altura".to_string()];
+        assert_eq!(
+            terminar_espera(&reglas, &[], &aprobadas, "acc-pedir-cartera-cafe-altura"),
+            None
+        );
+        assert_eq!(
+            terminar_espera(
+                &reglas,
+                &["otro".to_string()],
+                &aprobadas,
+                "acc-pedir-cartera-cafe-altura"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn si_la_cartera_ya_no_esta_propuesta_el_si_no_la_toca() {
+        let rechazada = rechazar(&reglas_propuestas(), "fin-ventas-cartera");
+        let id = "acc-pedir-cartera-cafe-altura".to_string();
+        let fin = terminar_espera(
+            &rechazada,
+            std::slice::from_ref(&id),
+            std::slice::from_ref(&id),
+            &id,
+        )
+        .expect("se esperaba");
+        assert_eq!(fin.reglas, rechazada, "una regla rechazada no se reabre");
+        assert!(fin.esperando.is_empty() && fin.aprobadas.is_empty());
+        let abierta = aprobar(&reglas_propuestas(), "fin-ventas-cartera");
+        let fin = terminar_espera(
+            &abierta,
+            std::slice::from_ref(&id),
+            std::slice::from_ref(&id),
+            &id,
+        )
+        .expect("se esperaba");
+        assert_eq!(fin.reglas, abierta, "ya aprobada por otro camino");
+    }
+
+    #[test]
+    fn el_aviso_de_espera_nombra_a_martin_y_no_lleva_raya_larga() {
+        assert_eq!(AVISO_ESPERA, "Martín (finanzas) está mirando tu pedido");
+        assert!(!AVISO_ESPERA.contains('\u{2014}'));
     }
 }
