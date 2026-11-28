@@ -566,3 +566,5 @@ h1[tabindex="-1"] { scroll-margin-top: 96px; }
 }
 /* El acento como texto usa su versión corregida; el relleno conserva el tono saturado */
 .etiqueta, .enlace-wiki, .opcion[aria-pressed="true"]::before { color: var(--acento-texto, var(--acento)); }
+/* Campos de texto con margen sobre los 44 px tactiles */
+.entrada input, .entrevista-pregunta input:not([type="checkbox"]):not([type="radio"]) { min-height: 48px; }
