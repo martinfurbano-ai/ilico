@@ -9,8 +9,8 @@ use leptos_meta::Title;
 use leptos_router::{components::A, hooks::use_params_map};
 use memoria::fecha::{Fecha, HOY};
 use memoria::model::{
-    Accion, Brief, Cliente, Corpus, Etapa, Fuente, Hallazgo, Pedido, ReglaCompartir, TipoAccion,
-    Tono,
+    Accion, Brief, Cita, Cliente, Corpus, Etapa, Fuente, Hallazgo, Pedido, ReglaCompartir,
+    TipoAccion, Tono,
 };
 use memoria::motor::{hallazgos_primer_dia, preparar_visita};
 
@@ -75,6 +75,19 @@ fn hallazgos_del_cliente(hallazgos: &[Hallazgo], cliente_id: &str) -> Vec<Hallaz
     hallazgos
         .iter()
         .filter(|h| h.cliente_id.as_deref() == Some(cliente_id))
+        .cloned()
+        .collect()
+}
+
+/// Las fuentes del cierre de la página: las del brief que ningún hallazgo ya muestra arriba.
+fn fuentes_del_cierre(brief: &[Cita], hallazgos: &[Hallazgo]) -> Vec<Cita> {
+    brief
+        .iter()
+        .filter(|c| {
+            hallazgos
+                .iter()
+                .all(|h| h.fuentes.iter().all(|f| f.registro_id != c.registro_id))
+        })
         .cloned()
         .collect()
 }
@@ -228,6 +241,7 @@ fn CuerpoVisita(datos: DatosVisita) -> impl IntoView {
         borrador,
     } = datos;
     let borrador = legible(estado, borrador);
+    let cierre = fuentes_del_cierre(&brief.fuentes, &hallazgos);
     let cliente = brief.cliente.clone();
     let dias_contacto = cliente.ultimo_contacto.dias_hasta(HOY);
     let etapa = etapa_texto(cliente.etapa).to_string();
@@ -314,9 +328,7 @@ fn CuerpoVisita(datos: DatosVisita) -> impl IntoView {
                 </Tarjeta>
             </div>
         </div>
-        <Tarjeta>
-            <DeDondeSalio citas=brief.fuentes.clone() />
-        </Tarjeta>
+        {(!cierre.is_empty()).then(|| view! { <Tarjeta><DeDondeSalio citas=cierre /></Tarjeta> })}
     }
 }
 
@@ -366,7 +378,6 @@ fn Hallazgos(hallazgos: Vec<Hallazgo>) -> impl IntoView {
 mod pruebas {
     use super::*;
     use memoria::fecha::Fecha;
-    use memoria::model::Cita;
 
     fn cliente(canal: Fuente) -> Cliente {
         Cliente {
@@ -519,6 +530,48 @@ mod pruebas {
         assert!(!fuente.contains('\u{2014}'));
         for patron in [["rg", "b("], ["hs", "l("]] {
             assert!(!fuente.contains(&patron.concat()));
+        }
+    }
+
+    fn cita_de(registro: &str) -> Cita {
+        Cita {
+            registro_id: registro.to_string(),
+            ..cita()
+        }
+    }
+
+    #[test]
+    fn el_cierre_no_repite_las_fuentes_que_ya_muestran_los_hallazgos() {
+        let brief = vec![cita_de("r1"), cita_de("r2"), cita_de("r3")];
+        let mut h = hallazgo("h1", Some("casa-verde"), false);
+        h.fuentes = vec![cita_de("r1"), cita_de("r3")];
+        let cierre = fuentes_del_cierre(&brief, &[h]);
+        assert_eq!(cierre, vec![cita_de("r2")]);
+        assert_eq!(brief.len(), 3);
+        assert_eq!(fuentes_del_cierre(&brief, &[]), brief);
+    }
+
+    #[test]
+    fn en_casa_verde_ninguna_fuente_se_pinta_dos_veces() {
+        use memoria::corpus::andina;
+        use memoria::permisos::{aprobar, reglas_propuestas};
+        let c = andina();
+        for reglas in [
+            reglas_propuestas(),
+            aprobar(&reglas_propuestas(), "fin-ventas-cartera"),
+        ] {
+            let datos = datos_visita(&c, "casa-verde", &reglas).expect("datos");
+            let cierre = fuentes_del_cierre(&datos.brief.fuentes, &datos.hallazgos);
+            for cita in &cierre {
+                assert!(
+                    datos
+                        .hallazgos
+                        .iter()
+                        .all(|h| h.fuentes.iter().all(|f| f.registro_id != cita.registro_id)),
+                    "se repite {}",
+                    cita.registro_id
+                );
+            }
         }
     }
 

@@ -41,6 +41,8 @@ const ID_REGLA_CARTERA: &str = "fin-ventas-cartera";
 const TEXTO_EMPEZAR: &str = "Empezar por Cartera por cliente";
 /// Id del bloque con el aviso y el botón a Descuento: a donde se lleva la vista al llegar el sí del dueño.
 const ID_ANCLA_AVISO: &str = "aviso-permisos";
+/// Aviso al cancelar el reinicio (con Cancelar o con Escape).
+const AVISO_REINICIO_CANCELADO: &str = "Sigues donde estabas: tus decisiones se quedan.";
 /// Pregunta de confirmación de "Volver a empezar", en lenguaje simple.
 const TEXTO_CONFIRMAR_REINICIO: &str = "¿Volver a empezar? Las seis reglas quedan pendientes y se borran las acciones que aprobaste o descartaste. Tus respuestas de la entrevista se quedan.";
 /// Aviso tras el reinicio.
@@ -92,6 +94,28 @@ fn ir_a_regla(id: &str) {
     if let Ok(el) = el.dyn_into::<web_sys::HtmlElement>() {
         enfocar_sin_saltar(&el);
     }
+}
+
+/// Escape cierra la confirmación en línea, pero solo si está abierta.
+fn cierra_la_confirmacion(tecla: &str, confirmando: bool) -> bool {
+    confirmando && tecla == "Escape"
+}
+
+/// Devuelve el foco al botón de la fila cuando la vista ya se pintó.
+fn enfocar_boton_luego(fila: NodeRef<html::Div>) {
+    set_timeout(
+        move || {
+            let Some(Some(fila)) = fila.try_get_untracked() else {
+                return;
+            };
+            if let Ok(Some(boton)) = fila.query_selector("button")
+                && let Ok(boton) = boton.dyn_into::<web_sys::HtmlElement>()
+            {
+                let _ = boton.focus();
+            }
+        },
+        Duration::ZERO,
+    );
 }
 
 /// Mueve el foco a un texto que acaba de aparecer, cuando la vista ya se pintó.
@@ -392,6 +416,7 @@ pub fn Permisos() -> impl IntoView {
     let pregunta_reinicio = NodeRef::<html::P>::new();
     let aviso_ref = NodeRef::<html::P>::new();
     let bloque_aviso = NodeRef::<html::Div>::new();
+    let fila_reinicio = NodeRef::<html::Div>::new();
     let personas = estado.corpus.with_value(|c| c.personas.clone());
     let por_grupo = estado.reglas.with_untracked(|r| grupos(r));
     let primera_regla = primera_regla_id(&por_grupo).map(str::to_string);
@@ -479,9 +504,32 @@ pub fn Permisos() -> impl IntoView {
     });
     let cancelar_reinicio = Callback::new(move |_| {
         confirmando.set(false);
-        aviso.set("Sigues donde estabas: tus decisiones se quedan.".to_string());
+        aviso.set(AVISO_REINICIO_CANCELADO.to_string());
         enfocar_luego(aviso_ref);
     });
+    // Escape se escucha en la ventana mientras se confirma: el foco puede estar en cualquier parte.
+    let escucha = StoredValue::new_local(None::<WindowListenerHandle>);
+    let quitar_escucha = move || {
+        if let Some(handle) = escucha.try_update_value(|h| h.take()).flatten() {
+            handle.remove();
+        }
+    };
+    Effect::new(move |_| {
+        quitar_escucha();
+        if !confirmando.get() {
+            return;
+        }
+        let handle = window_event_listener(leptos::ev::keydown, move |e| {
+            if cierra_la_confirmacion(&e.key(), confirmando.get_untracked()) {
+                e.prevent_default();
+                confirmando.set(false);
+                aviso.set(AVISO_REINICIO_CANCELADO.to_string());
+                enfocar_boton_luego(fila_reinicio);
+            }
+        });
+        escucha.set_value(Some(handle));
+    });
+    on_cleanup(quitar_escucha);
     // Reinicia las reglas de permisos y las acciones aprobadas o descartadas (se tomaron con un
     // permiso que ya no existe). La entrevista y las fuentes se quedan: el reinicio total vive en
     // la bienvenida, con `EstadoApp::reiniciar_sesion`. Este cambio se guarda solo, porque
@@ -615,7 +663,7 @@ pub fn Permisos() -> impl IntoView {
                             .into_any()
                         } else {
                             view! {
-                                <div>
+                                <div node_ref=fila_reinicio>
                                     <Boton
                                         texto="Volver a empezar".to_string()
                                         variante=Variante::Fantasma
@@ -1256,6 +1304,25 @@ mod pruebas {
     fn el_desplazamiento_al_aviso_es_suave_salvo_con_movimiento_reducido() {
         assert_eq!(comportamiento_scroll(false), ScrollBehavior::Smooth);
         assert_eq!(comportamiento_scroll(true), ScrollBehavior::Auto);
+    }
+
+    #[test]
+    fn solo_escape_cierra_la_confirmacion_y_solo_si_esta_abierta() {
+        assert!(cierra_la_confirmacion("Escape", true));
+        assert!(!cierra_la_confirmacion("Escape", false));
+        assert!(!cierra_la_confirmacion("Enter", true));
+        assert!(!cierra_la_confirmacion("a", true));
+    }
+
+    #[test]
+    fn escape_se_escucha_en_la_ventana_el_oyente_se_quita_y_el_foco_vuelve_al_boton() {
+        let fuente = include_str!("permisos.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(sin_pruebas.contains("window_event_listener(leptos::ev::keydown"));
+        assert!(sin_pruebas.contains(".remove()"));
+        assert!(sin_pruebas.contains("on_cleanup(quitar_escucha)"));
+        assert!(sin_pruebas.contains("enfocar_boton_luego(fila_reinicio)"));
+        assert!(sin_pruebas.contains("node_ref=fila_reinicio"));
     }
 
     #[test]

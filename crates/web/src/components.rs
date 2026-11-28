@@ -356,7 +356,7 @@ pub fn Avatar(
         }
     );
     let estilo =
-        (tamano == TamanoAvatar::Pequeno).then_some("width: 28px; height: 28px; font-size: 11px");
+        (tamano == TamanoAvatar::Pequeno).then_some("width: 28px; height: 28px; font-size: 12px");
     view! {
         <span class=clase style=estilo role="img" aria-label=nombre.clone()>
             {iniciales(&nombre)}
@@ -417,19 +417,70 @@ pub fn Cifra(
 // Fuentes
 // ---------------------------------------------------------------------------
 
-/// El detalle mono de una cita solo se muestra si dice algo nuevo.
+/// Letras mínimas para que una palabra cuente al comparar ubicación y detalle.
+const LETRAS_MINIMAS_PALABRA: usize = 3;
+/// Cuántas palabras iniciales iguales bastan para decir que el detalle repite la ubicación.
+const PALABRAS_DE_INICIO: usize = 3;
+
+/// Minúscula y sin tilde: "Ríos" y "RIOS" son la misma palabra.
+fn sin_tilde(c: char) -> char {
+    match c {
+        'á' | 'à' | 'ä' | 'â' => 'a',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'ó' | 'ò' | 'ö' | 'ô' => 'o',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        'ñ' => 'n',
+        otra => otra,
+    }
+}
+
+/// Las palabras de un texto, en minúscula y sin tildes, en el orden en que aparecen.
+fn palabras_normales(texto: &str) -> Vec<String> {
+    texto
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            p.chars()
+                .flat_map(char::to_lowercase)
+                .map(sin_tilde)
+                .collect()
+        })
+        .collect()
+}
+
+/// Solo las palabras que dicen algo (tres letras o más).
+fn palabras_significativas(palabras: &[String]) -> Vec<&String> {
+    palabras
+        .iter()
+        .filter(|p| p.chars().count() >= LETRAS_MINIMAS_PALABRA)
+        .collect()
+}
+
+/// El detalle mono de una cita solo se muestra si dice algo nuevo. Se compara por palabras:
+/// se oculta si todas las suyas ya están en la ubicación (o al revés), o si ambos empiezan igual.
 fn detalle_visible(ubicacion: &str, detalle: &str) -> Option<String> {
-    let normal = |s: &str| -> String {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let d = normal(detalle);
-    if d.is_empty() || normal(ubicacion).contains(&d) || d.contains(&normal(ubicacion)) {
+    let propio = palabras_normales(detalle);
+    if propio.is_empty() {
         return None;
     }
-    Some(detalle.trim().to_string())
+    let visible = Some(detalle.trim().to_string());
+    let de_ubicacion = palabras_normales(ubicacion);
+    let sig_ubicacion = palabras_significativas(&de_ubicacion);
+    if sig_ubicacion.is_empty() {
+        return visible;
+    }
+    let sig_detalle = palabras_significativas(&propio);
+    let detalle_ya_dicho =
+        !sig_detalle.is_empty() && sig_detalle.iter().all(|p| sig_ubicacion.contains(p));
+    let ubicacion_ya_dicha = sig_ubicacion.iter().all(|p| sig_detalle.contains(p));
+    let mismo_inicio = propio.len() >= PALABRAS_DE_INICIO
+        && de_ubicacion.len() >= PALABRAS_DE_INICIO
+        && propio[..PALABRAS_DE_INICIO] == de_ubicacion[..PALABRAS_DE_INICIO];
+    if detalle_ya_dicho || ubicacion_ya_dicha || mismo_inicio {
+        return None;
+    }
+    visible
 }
 
 /// Una cita: ícono de la fuente, ubicación y, en mono, el detalle (minuto, página, fragmento).
@@ -954,6 +1005,52 @@ mod pruebas {
         );
         assert_eq!(detalle_visible("Reunión", "   "), None);
         assert_eq!(detalle_visible("Reunión", ""), None);
+    }
+
+    #[test]
+    fn detalle_visible_oculta_el_detalle_de_la_llamada_con_paula() {
+        use super::detalle_visible;
+        assert_eq!(
+            detalle_visible(
+                "Llamada con Paula Ríos",
+                "Llamada con Paula, 23 de noviembre (minuto 14)"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn detalle_visible_compara_por_palabras_sin_tildes_ni_mayusculas() {
+        use super::detalle_visible;
+        assert_eq!(
+            detalle_visible(
+                "Acta del comité de precios, 12 de noviembre",
+                "COMITE de Precios"
+            ),
+            None
+        );
+        assert_eq!(
+            detalle_visible("Tu forma de escribir aprendida", "escribir, forma"),
+            None
+        );
+        assert_eq!(
+            detalle_visible("Llamada con Paula Ríos", "Minuto 14 de la llamada"),
+            Some("Minuto 14 de la llamada".to_string())
+        );
+    }
+
+    #[test]
+    fn detalle_visible_se_queda_si_la_ubicacion_no_dice_nada() {
+        use super::detalle_visible;
+        assert_eq!(
+            detalle_visible("", "minuto 14"),
+            Some("minuto 14".to_string())
+        );
+        assert_eq!(
+            detalle_visible("(2)", "  minuto 14  "),
+            Some("minuto 14".to_string())
+        );
+        assert_eq!(detalle_visible("", ""), None);
     }
 
     use super::*;

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use crate::components::{
     AppShell, Boton, ChipFuente, Cifra, DeDondeSalio, Encabezado, Estado, Tarjeta, Variante,
 };
-use crate::estado::EstadoApp;
+use crate::estado::{EstadoApp, RespuestaEntrevista};
 use leptos::prelude::*;
 use leptos_meta::Title;
 use leptos_router::hooks::use_navigate;
@@ -447,13 +447,22 @@ fn id_de_fuente(m: &MapaDatos, fuente: Fuente) -> Option<String> {
 }
 
 /// Lo que dice una fuente que no está entre las que Sofía usa. Las seis de Laura sí están
-/// conectadas (Sofía solo decide si las usa); solo las demás (Zoom) están sin conectar.
-fn nota_sin_usar(fuente: Fuente) -> &'static str {
-    if CONECTADAS_POR_LAURA.contains(&fuente) {
-        "No la usas"
-    } else {
-        "Sin conectar"
+/// conectadas; solo las demás (Zoom) están sin conectar. "No la usas" se dice solo cuando Sofía ya
+/// respondió la pregunta de fuentes y la dejó apagada: antes sería afirmar algo que no dijo.
+fn nota_sin_usar(fuente: Fuente, fuentes_respondidas: bool) -> &'static str {
+    match (CONECTADAS_POR_LAURA.contains(&fuente), fuentes_respondidas) {
+        (true, true) => "No la usas",
+        (true, false) => "Conectada por Laura",
+        (false, _) => "Sin conectar",
     }
+}
+
+/// Número de la pregunta de la entrevista que pregunta qué fuentes usa Sofía.
+const PREGUNTA_DE_FUENTES: u8 = 3;
+
+/// True cuando Sofía ya pasó por la pregunta de fuentes (la respondió o la saltó).
+fn fuentes_respondidas(respuestas: &[RespuestaEntrevista]) -> bool {
+    respuestas.iter().any(|r| r.pregunta == PREGUNTA_DE_FUENTES)
 }
 
 pub(super) fn movimiento_reducido() -> bool {
@@ -509,6 +518,8 @@ pub fn MapaVivo(
             .map(|id| parcial.with(|m| vecinos(m, &id)))
             .unwrap_or_default()
     });
+    // Mientras Sofía no responde la pregunta de fuentes, lo de Laura no se marca como "no la usas".
+    let respondida = Memo::new(move |_| estado.respuestas.with(|r| fuentes_respondidas(r)));
     let reducido = movimiento_reducido();
     let inicial = StoredValue::new(true);
     Effect::new(move |_| inicial.set_value(false));
@@ -534,13 +545,13 @@ pub fn MapaVivo(
             medidas.fuente
         );
         if !conectada {
-            let nota = nota_sin_usar(fuente);
+            let nota = move || nota_sin_usar(fuente, respondida.get());
             return view! {
                 <div
                     class="chip-fuente"
                     style=format!("{posicion} border-style: dashed; max-width: none;")
                     role="group"
-                    aria-label=format!("{}, {nota}", nombre_corto(fuente))
+                    aria-label=move || format!("{}, {}", nombre_corto(fuente), nota())
                 >
                     <span class="fila-titulo">{nombre_corto(fuente)}</span>
                     <span class="texto-3">{nota}</span>
@@ -871,16 +882,47 @@ mod pruebas {
         motor::mapa(&andina())
     }
 
+    fn respuesta(pregunta: u8) -> RespuestaEntrevista {
+        RespuestaEntrevista {
+            pregunta,
+            texto: String::new(),
+        }
+    }
+
     #[test]
-    fn una_fuente_de_laura_que_sofia_no_marco_no_dice_sin_conectar() {
+    fn una_fuente_de_laura_que_sofia_apago_dice_no_la_usas() {
         for f in CONECTADAS_POR_LAURA {
-            let nota = nota_sin_usar(f);
+            let nota = nota_sin_usar(f, true);
             assert_eq!(nota, "No la usas", "{f:?}");
             assert!(!nota.contains("Sin conectar"));
         }
-        assert_eq!(nota_sin_usar(Fuente::Zoom), "Sin conectar");
-        assert!(!nota_sin_usar(Fuente::Zoom).contains('\u{2014}'));
-        assert!(!nota_sin_usar(Fuente::Gmail).contains('\u{2014}'));
+    }
+
+    #[test]
+    fn antes_de_la_pregunta_de_fuentes_no_se_afirma_que_no_las_usa() {
+        for f in CONECTADAS_POR_LAURA {
+            let nota = nota_sin_usar(f, false);
+            assert_eq!(nota, "Conectada por Laura", "{f:?}");
+            assert!(!nota.contains("No la usas"));
+        }
+    }
+
+    #[test]
+    fn zoom_sigue_sin_conectar_antes_y_despues() {
+        assert_eq!(nota_sin_usar(Fuente::Zoom, false), "Sin conectar");
+        assert_eq!(nota_sin_usar(Fuente::Zoom, true), "Sin conectar");
+        for f in [Fuente::Zoom, Fuente::Gmail] {
+            for respondida in [false, true] {
+                assert!(!nota_sin_usar(f, respondida).contains('\u{2014}'));
+            }
+        }
+    }
+
+    #[test]
+    fn la_pregunta_de_fuentes_cuenta_como_respondida_aunque_se_haya_saltado() {
+        assert!(!fuentes_respondidas(&[]));
+        assert!(!fuentes_respondidas(&[respuesta(1), respuesta(2)]));
+        assert!(fuentes_respondidas(&[respuesta(1), respuesta(3)]));
     }
 
     #[test]

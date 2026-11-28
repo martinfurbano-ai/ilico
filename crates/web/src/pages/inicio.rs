@@ -234,6 +234,22 @@ const SIN_CARTERA_NOTA: &str = "Pídele el sí a Martín en Permisos.";
 /// Lo que Ventas lee de la cartera de Finanzas, para emparejar con `nivel_para`.
 const DATO_CARTERA: &str = "cartera";
 
+/// Los pedidos a Martín de la Bandeja nacen con este prefijo de id (ver `motor::bandeja`).
+const PREFIJO_PEDIDO_A_MARTIN: &str = "acc-pedido-martin-";
+
+/// La Bandeja que ve Sofía según lo que Finanzas comparte. Con la cartera aprobada ella misma ve
+/// quién está al día, así que el pedido "Pide el sí de Martín" sobre la cartera ya no tiene
+/// sentido y se retira (el descuento se revisa en /descuento). Lista nueva; la original no cambia.
+pub fn bandeja_segun_cartera(acciones: &[Accion], reglas: &[ReglaCompartir]) -> Vec<Accion> {
+    let cartera_visible =
+        nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA) != Nivel::Nunca;
+    acciones
+        .iter()
+        .filter(|a| !(cartera_visible && a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN)))
+        .cloned()
+        .collect()
+}
+
 /// La tarjeta de cartera vencida según lo que Finanzas comparte: sin permiso no hay cifra ni
 /// meta, con resumen la cifra y la meta, y con la cartera completa también el cambio del mes.
 fn indicador_cartera(nivel: Nivel) -> Indicador {
@@ -534,9 +550,11 @@ pub fn Inicio() -> impl IntoView {
     let estado = ap.estado;
     // La Bandeja lee las reglas dentro del memo: si Martín aprueba la cartera en Permisos, cambia.
     let acciones = Memo::new(move |_| {
-        estado
-            .corpus
-            .with_value(|c| estado.reglas.with(|r| motor::bandeja(c, HOY, r)))
+        estado.corpus.with_value(|c| {
+            estado
+                .reglas
+                .with(|r| bandeja_segun_cartera(&motor::bandeja(c, HOY, r), r))
+        })
     });
     let (agenda, visita) = estado
         .corpus
@@ -676,6 +694,52 @@ mod tests {
     use memoria::corpus::andina;
     use memoria::model::EstadoRegla;
     use memoria::permisos::{aprobar, reglas_propuestas};
+
+    #[test]
+    fn con_la_cartera_aprobada_la_bandeja_ya_no_pide_el_si_de_martin_por_ella() {
+        let c = andina();
+        let aprobada = cartera_aprobada();
+        let completa = motor::bandeja(&c, HOY, &aprobada);
+        assert!(
+            completa
+                .iter()
+                .any(|a| a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN))
+        );
+        let vista = bandeja_segun_cartera(&completa, &aprobada);
+        assert!(
+            !vista
+                .iter()
+                .any(|a| a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN))
+        );
+        assert_eq!(vista.len() + 1, completa.len());
+        let esperadas: Vec<&str> = completa
+            .iter()
+            .filter(|a| !a.id.starts_with(PREFIJO_PEDIDO_A_MARTIN))
+            .map(|a| a.id.as_str())
+            .collect();
+        assert_eq!(
+            vista.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            esperadas
+        );
+    }
+
+    #[test]
+    fn sin_la_cartera_aprobada_el_pedido_a_martin_se_queda() {
+        let c = andina();
+        let propuestas = reglas_propuestas();
+        let bandeja = motor::bandeja(&c, HOY, &propuestas);
+        assert_eq!(bandeja_segun_cartera(&bandeja, &propuestas), bandeja);
+        // Aprobada pero cerrada (nivel Nunca): Sofía sigue sin ver la cartera.
+        let cerrada: Vec<ReglaCompartir> = aprobar(&propuestas, "fin-ventas-cartera")
+            .into_iter()
+            .map(|r| ReglaCompartir {
+                nivel: Nivel::Nunca,
+                ..r
+            })
+            .collect();
+        let con_pedido = motor::bandeja(&c, HOY, &cerrada);
+        assert_eq!(bandeja_segun_cartera(&con_pedido, &cerrada), con_pedido);
+    }
 
     /// Las reglas con la cartera de Finanzas ya aprobada por Martín.
     fn cartera_aprobada() -> Vec<ReglaCompartir> {

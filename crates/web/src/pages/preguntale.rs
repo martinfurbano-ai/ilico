@@ -83,6 +83,15 @@ fn otras_sugerencias(todas: &[String], actual: &str) -> Vec<String> {
         .collect()
 }
 
+/// Texto del botón de derivar: dice quién es el honguito, que no está en "Tu equipo".
+fn etiqueta_derivacion(honguito: &str, derivada: bool) -> String {
+    if derivada {
+        format!("{honguito} tiene tu pregunta")
+    } else {
+        format!("Pedírselo a {honguito}, que investiga fuera del cerebro")
+    }
+}
+
 /// A quién se deriva lo que el cerebro no sabe.
 fn honguito_de_derivacion(r: &Respuesta) -> String {
     r.derivar_a
@@ -103,7 +112,7 @@ fn titulo_acciones(acciones: &[Accion]) -> String {
 }
 
 /// Ayuda bajo el formulario mientras el campo está vacío.
-const TEXTO_AYUDA_VACIO: &str = "Escribe tu pregunta para preguntar.";
+const TEXTO_AYUDA_VACIO: &str = "Escribe algo para preguntar.";
 
 /// La ayuda que se muestra bajo el formulario: solo con el campo vacío (o con puros espacios).
 fn ayuda_campo_vacio(texto: &str) -> Option<&'static str> {
@@ -274,13 +283,7 @@ fn RespuestaCerebro(r: Respuesta, ap: Aprobacion) -> impl IntoView {
 fn SinRespuesta(honguito: String, derivada: RwSignal<bool>) -> impl IntoView {
     let etiqueta = {
         let honguito = honguito.clone();
-        Signal::derive(move || {
-            if derivada.get() {
-                format!("{honguito} tiene tu pregunta")
-            } else {
-                format!("Preguntarle a {honguito}")
-            }
-        })
+        Signal::derive(move || etiqueta_derivacion(&honguito, derivada.get()))
     };
     let aviso = move || {
         derivada.get().then(|| {
@@ -578,6 +581,17 @@ mod tests {
     }
 
     #[test]
+    fn el_boton_de_derivar_explica_quien_es_el_honguito() {
+        let antes = etiqueta_derivacion("Morel", false);
+        assert_eq!(antes, "Pedírselo a Morel, que investiga fuera del cerebro");
+        assert!(!antes.contains("Preguntarle a"));
+        assert_eq!(
+            etiqueta_derivacion("Morel", true),
+            "Morel tiene tu pregunta"
+        );
+    }
+
+    #[test]
     fn la_derivacion_usa_el_nombre_del_motor_y_por_defecto_morel() {
         let mut r = motor::preguntar(&andina(), "¿Cuál es el precio del dólar mañana?", HOY, &[]);
         r.derivar_a = Some("Spore".to_string());
@@ -684,13 +698,10 @@ mod pruebas_a19 {
 
     #[test]
     fn con_el_campo_vacio_se_ofrece_la_ayuda_y_al_escribir_desaparece() {
-        assert_eq!(
-            ayuda_campo_vacio(""),
-            Some("Escribe tu pregunta para preguntar.")
-        );
+        assert_eq!(ayuda_campo_vacio(""), Some("Escribe algo para preguntar."));
         assert_eq!(
             ayuda_campo_vacio("   "),
-            Some("Escribe tu pregunta para preguntar."),
+            Some("Escribe algo para preguntar."),
             "solo espacios cuenta como vacío"
         );
         assert_eq!(ayuda_campo_vacio("¿Cuánto nos debe Café Altura?"), None);
@@ -787,7 +798,7 @@ mod pruebas_a22 {
 
     #[test]
     fn la_ayuda_sale_en_reposo_con_el_campo_vacio_y_no_bajo_una_respuesta() {
-        let ayuda = Some("Escribe tu pregunta para preguntar.");
+        let ayuda = Some("Escribe algo para preguntar.");
         // Pantalla recién abierta: campo vacío y nada en pantalla.
         assert_eq!(ayuda_a_mostrar("", false, true), ayuda);
         // Ya hay una pregunta o una respuesta: el campo vacío es normal, no se avisa.
@@ -801,11 +812,11 @@ mod pruebas_a22 {
     fn la_alerta_muestra_la_ayuda_aunque_haya_respuesta_en_pantalla() {
         assert_eq!(
             ayuda_a_mostrar("", true, false),
-            Some("Escribe tu pregunta para preguntar.")
+            Some("Escribe algo para preguntar.")
         );
         assert_eq!(
             ayuda_a_mostrar("   ", true, true),
-            Some("Escribe tu pregunta para preguntar.")
+            Some("Escribe algo para preguntar.")
         );
     }
 }

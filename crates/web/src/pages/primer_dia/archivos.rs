@@ -211,16 +211,23 @@ fn vista_trozos(trozos: Vec<Trozo>) -> impl IntoView {
         .collect_view()
 }
 
+/// Nivel de encabezado HTML de un titulo del markdown. La seccion de archivos es un h2 y el visor
+/// no pone titulo propio, asi que el "#" es un h3 y cada nivel baja uno, sin pasar de h6.
+fn nivel_html(nivel_markdown: u8) -> u8 {
+    nivel_markdown.clamp(1, 4) + 2
+}
+
 fn vista_bloque(b: Bloque) -> AnyView {
     match b {
-        Bloque::Titulo { nivel: 1, texto } => {
-            view! { <h4 class="titulo-m">{vista_trozos(texto)}</h4> }.into_any()
-        }
-        Bloque::Titulo { nivel: 2, texto } => {
-            view! { <h5 class="titulo-s">{vista_trozos(texto)}</h5> }.into_any()
-        }
-        Bloque::Titulo { texto, .. } => {
-            view! { <h6 class="etiqueta">{vista_trozos(texto)}</h6> }.into_any()
+        Bloque::Titulo { nivel, texto } => {
+            let contenido = vista_trozos(texto);
+            // El tamano lo da la clase, no el nivel: asi el aspecto no cambia.
+            match nivel_html(nivel) {
+                3 => view! { <h3 class="titulo-m">{contenido}</h3> }.into_any(),
+                4 => view! { <h4 class="titulo-s">{contenido}</h4> }.into_any(),
+                5 => view! { <h5 class="etiqueta">{contenido}</h5> }.into_any(),
+                _ => view! { <h6 class="etiqueta">{contenido}</h6> }.into_any(),
+            }
         }
         Bloque::Parrafo(texto) => view! { <p class="texto">{vista_trozos(texto)}</p> }.into_any(),
         Bloque::Linea => view! { <hr class="separador" /> }.into_any(),
@@ -273,6 +280,18 @@ fn vista_tabla(cabecera: Vec<Vec<Trozo>>, filas: Vec<Vec<Vec<Trozo>>>) -> AnyVie
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn los_titulos_del_archivo_cuelgan_de_la_seccion_sin_saltar_niveles() {
+        // La seccion es un h2 y el visor no tiene titulo propio: el primer nivel del markdown es h3.
+        assert_eq!(nivel_html(1), 3);
+        assert_eq!(nivel_html(2), 4);
+        assert_eq!(nivel_html(3), 5);
+        assert_eq!(nivel_html(4), 6);
+        // Un markdown con mas niveles (o ninguno valido) nunca pasa de h6 ni baja de h3.
+        assert_eq!(nivel_html(9), 6);
+        assert_eq!(nivel_html(0), 3);
+    }
 
     #[test]
     fn las_respuestas_pasan_a_pares_numero_texto() {

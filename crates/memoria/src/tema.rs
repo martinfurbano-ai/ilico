@@ -10,7 +10,7 @@
 //!    superficie.
 //! 2. Vidrio: se compone sobre cada muestra velada. La peor superficie donde se pinta texto no es
 //!    el vidrio liso: es el vidrio normal o fuerte con la capa de relleno encima (chips, nodos,
-//!    filas: tinta al 0.10) y, en modo oscuro, con el reflejo blanco de la tarjeta (0.14). El velo
+//!    filas: tinta al 0.10) y, en modo oscuro, con el reflejo blanco de la tarjeta (0.08). El velo
 //!    y la opacidad del vidrio se eligen juntos (la pareja de menor costo) para que la tinta
 //!    extrema del modo llegue a MIN_SUPERFICIE contra esa peor superficie, en cada muestra. Los
 //!    demas colores se corrigen con `ajustar_rango` (que conserva el tono) para que tinta_2,
@@ -124,6 +124,10 @@ const UMBRAL_FONDO_CLARO: f64 = 0.40;
 /// Contrastes minimos (WCAG): tinta AAA, texto AA, grafico y componentes 3:1.
 const MIN_TINTA: f64 = 7.0;
 const MIN_TEXTO: f64 = 4.5;
+/// Texto del boton primario (`acento_tinta` sobre `acento`), con y sin su brillo blanco inset.
+const MIN_BOTON: f64 = 5.0;
+/// Parte de blanco que el brillo inset del boton suma al relleno.
+const BRILLO_BOTON: f32 = 0.18;
 /// Texto pequeno (11 a 13 px, etiquetas y notas): margen sobre 4.5 porque la mancha local puede
 /// quedar por debajo del promedio de las muestras.
 const MIN_TEXTO_PEQUENO: f64 = 5.0;
@@ -372,6 +376,53 @@ fn peor_contraste(color: Rgb, rango: RangoLum) -> f64 {
         return 1.0;
     }
     contraste_lum(l, rango.min).min(contraste_lum(l, rango.max))
+}
+
+/// Peor contraste de la tinta del boton primario: contra el relleno y contra el relleno con el
+/// brillo blanco inset (modelado como `BRILLO_BOTON` de blanco encima).
+fn contraste_boton(tinta: Rgb, relleno: Rgb) -> f64 {
+    let brillo = mezclar(Rgb::new(255, 255, 255), relleno, BRILLO_BOTON);
+    contraste(tinta, relleno).min(contraste(tinta, brillo))
+}
+
+/// Relleno mas cercano (misma tinta, mismo tono y saturacion; solo cambia la luminosidad HSL)
+/// donde `tinta` llega a `MIN_BOTON`, y cuanto se movio. La tinta clara oscurece el relleno; la
+/// oscura lo aclara. `None` si ni llegando al extremo se alcanza.
+fn relleno_para_tinta(relleno: Rgb, tinta: Rgb) -> Option<(Rgb, f64)> {
+    if contraste_boton(tinta, relleno) >= MIN_BOTON {
+        return Some((relleno, 0.0));
+    }
+    let (h, s, l) = a_hsl(relleno);
+    let signo = if luminancia(tinta) > luminancia(relleno) {
+        -1.0
+    } else {
+        1.0
+    };
+    (1..=PASOS_LUMINOSIDAD)
+        .map(|paso| f64::from(paso) / f64::from(PASOS_LUMINOSIDAD))
+        .take_while(|d| (0.0..=1.0).contains(&(l + signo * d)))
+        .map(|d| (desde_hsl(h, s, l + signo * d), d))
+        .find(|(c, _)| contraste_boton(tinta, *c) >= MIN_BOTON)
+}
+
+/// Par relleno/tinta del boton primario. Para cada tinta (oscura y clara) busca el relleno que
+/// llega a `MIN_BOTON` moviendo lo minimo la luminosidad HSL (mismo tono y saturacion) y se queda
+/// con el par que menos cambia el relleno; a igual cambio gana la oscura. Si ninguna llega,
+/// relleno intacto y tinta ajustada. Devuelve valores nuevos.
+fn par_boton(relleno: Rgb) -> (Rgb, Rgb) {
+    [TINTA_OSCURA, TINTA_CLARA]
+        .into_iter()
+        .filter_map(|t| relleno_para_tinta(relleno, t).map(|(c, d)| (d, c, t)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or_else(
+            || {
+                (
+                    relleno,
+                    ajustar_para_contraste(TINTA_OSCURA, relleno, MIN_BOTON),
+                )
+            },
+            |(_, c, t)| (c, t),
+        )
 }
 
 /// Mueve la luminosidad HSL (el tono y la saturacion no cambian) hacia claro u oscuro, lo que
@@ -660,14 +711,8 @@ fn tema_con_topes(muestras: &[Rgb], tope: f32, tope_velo: f32) -> Tema {
     // Regla 4: acento, y la tinta que va encima de el. El relleno conserva el tono saturado de la
     // paleta; solo la tinta encima debe leerse. Como texto (etiquetas de 12 px, enlaces) va aparte,
     // en `acento_texto`: mismo tono y saturacion, luminosidad corregida a 5.0.
-    let acento = acento_base;
     let acento_texto = corregir_pequeno(acento_base);
-    let sobre_acento = if contraste(TINTA_OSCURA, acento) >= contraste(TINTA_CLARA, acento) {
-        TINTA_OSCURA
-    } else {
-        TINTA_CLARA
-    };
-    let acento_tinta = ajustar_para_contraste(sobre_acento, acento, MIN_TEXTO);
+    let (acento, acento_tinta) = par_boton(acento_base);
 
     // Regla 5: la cifra usa el acento de texto solo si se lee; si no, la tinta.
     let cifra = if peor_contraste(acento_texto, rango) >= MIN_TEXTO_PEQUENO {
@@ -1199,7 +1244,7 @@ mod tests {
 
     /// Superficies reales sobre las que se pinta texto, para una muestra de la malla ya velada:
     /// vidrio normal y fuerte, y cada uno con la capa de relleno (chips, nodos, filas) encima.
-    /// En modo oscuro suma ademas el reflejo blanco de la tarjeta (dos radiales de 0.14 y 0.06 que
+    /// En modo oscuro suma ademas el reflejo blanco de la tarjeta (dos radiales de 0.08 y 0.06 que
     /// se pueden solapar) con y sin relleno.
     fn superficies_reales(t: &Tema, velada: Rgb) -> Vec<(String, Rgb)> {
         let mut v = Vec::new();
@@ -1396,9 +1441,10 @@ mod tests {
             let t = tema_para(&m);
             assert!(contraste(t.acento_tinta, t.acento) >= 4.5);
         }
-        // acento_tinta es el de mayor contraste entre clara y oscura (o su ajuste).
+        // acento_tinta es la clara o la oscura, la que menos mueve el relleno; el contraste
+        // (con y sin brillo) lo exige la prueba del boton.
         assert!(luminancia(oscuro.acento_tinta) < luminancia(oscuro.acento));
-        assert!(luminancia(claro.acento_tinta) > luminancia(claro.acento));
+        assert!(contraste(claro.acento_tinta, claro.acento) >= MIN_BOTON);
     }
 
     #[test]
@@ -1427,8 +1473,13 @@ mod tests {
     fn el_acento_de_relleno_conserva_saturacion_y_el_de_texto_se_lee() {
         for f in fondos_predefinidos() {
             let t = tema_para(&f.muestras);
-            // El relleno es el acento de la paleta, sin corregir por contraste de texto.
-            assert_eq!(t.acento, acento_para(&f.muestras, t.modo), "{}", f.id);
+            // El relleno es el acento de la paleta; solo se oscurece o aclara lo minimo para que la
+            // tinta del boton llegue a 5.0 (mismo tono y saturacion).
+            let base = acento_para(&f.muestras, t.modo);
+            assert!(dif_tono(t.acento, base) <= 4.0, "{}", f.id);
+            if contraste_boton(par_boton(base).1, base) >= MIN_BOTON {
+                assert_eq!(t.acento, base, "{}", f.id);
+            }
             let (_, s, _) = a_hsl(t.acento);
             assert!(s >= 0.35, "{}: acento de relleno apagado ({s:.2})", f.id);
             let croma =
@@ -1447,6 +1498,33 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn el_texto_del_boton_se_lee_5_a_1_con_y_sin_brillo_en_los_8_fondos() {
+        for f in fondos_predefinidos() {
+            let t = tema_para(&f.muestras);
+            let sin = contraste(t.acento_tinta, t.acento);
+            let con = contraste(t.acento_tinta, mezclar(BLANCO, t.acento, BRILLO_BOTON));
+            assert!(sin >= MIN_BOTON, "{}: sin brillo {sin:.2}", f.id);
+            assert!(con >= MIN_BOTON, "{}: con brillo {con:.2}", f.id);
+        }
+    }
+
+    #[test]
+    fn el_ajuste_del_relleno_del_boton_conserva_tono_y_saturacion() {
+        for f in fondos_predefinidos() {
+            let t = tema_para(&f.muestras);
+            let base = acento_para(&f.muestras, t.modo);
+            assert!(dif_tono(t.acento, base) <= 4.0, "{}: tono movido", f.id);
+            let (_, s0, _) = a_hsl(base);
+            let (_, s1, _) = a_hsl(t.acento);
+            assert!(
+                (s0 - s1).abs() <= 0.05,
+                "{}: saturacion {s0:.2} a {s1:.2}",
+                f.id
+            );
         }
     }
 
@@ -1649,7 +1727,11 @@ mod tests {
             let t = tema_para(&f.muestras);
             let base = base_de(t.modo);
             let base_acento = acento_para(&f.muestras, t.modo);
-            assert_eq!(t.acento, base_acento, "{}: el relleno no se corrige", f.id);
+            assert!(
+                dif_tono(t.acento, base_acento) <= 4.0,
+                "{}: el relleno cambio de tono",
+                f.id
+            );
             assert!(
                 dif_tono(t.acento_texto, base_acento) <= 8.0,
                 "{}: acento_texto cambio de tono",
