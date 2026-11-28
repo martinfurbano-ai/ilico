@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use leptos::prelude::*;
+use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use memoria::fecha::HOY;
 use memoria::model::{Accion, Respuesta, Tono};
@@ -101,6 +102,14 @@ fn titulo_acciones(acciones: &[Accion]) -> String {
     }
 }
 
+/// Frase con la que el motor manda a Permisos cuando falta el sí de otra área.
+const PIDE_PERMISOS: &str = "en Permisos";
+
+/// ¿La respuesta pide el sí de alguien en Permisos? Entonces se muestra el botón que lleva allá.
+fn pide_permisos(r: &Respuesta) -> bool {
+    r.cuerpo.contains(PIDE_PERMISOS)
+}
+
 /// En qué punto está la pantalla.
 #[derive(Clone, Debug, PartialEq)]
 enum Fase {
@@ -163,6 +172,15 @@ fn RespuestaCerebro(r: Respuesta, ap: Aprobacion) -> impl IntoView {
             .collect_view();
         view! { <ul class="pila" style="list-style: none; padding: 0; margin: 0">{filas}</ul> }
     });
+    let ir_a_permisos = pide_permisos(&r).then(|| {
+        view! {
+            <div class="fila-h">
+                <A href="/permisos" attr:class="boton boton-primario">
+                    "Ir a Permisos"
+                </A>
+            </div>
+        }
+    });
     let acciones = (!r.acciones.is_empty()).then(|| {
         let encabezado = titulo_acciones(&r.acciones);
         let filas = r
@@ -186,6 +204,7 @@ fn RespuestaCerebro(r: Respuesta, ap: Aprobacion) -> impl IntoView {
                 <span class="texto-3">"Celia, con lo que hay en el cerebro"</span>
             </div>
             <p class="texto" style="white-space: pre-line">{r.cuerpo.clone()}</p>
+            {ir_a_permisos}
             {items}
             {acciones}
             <DeDondeSalio citas=r.fuentes.clone() />
@@ -518,5 +537,42 @@ mod tests {
         }
         todo.push_str(&titulo_acciones(&[accion("Truffle")]));
         assert!(!todo.contains('\u{2014}'));
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a15 {
+    use super::*;
+    use memoria::corpus::andina;
+    use memoria::permisos::{aprobar, reglas_propuestas};
+
+    const ID_CARTERA: &str = "fin-ventas-cartera";
+
+    #[test]
+    fn la_cartera_sin_permiso_pide_ir_a_permisos() {
+        let reglas = reglas_propuestas();
+        let r = motor::preguntar(&andina(), "¿Cuánto nos debe Café Altura?", HOY, &reglas);
+        assert!(r.sabe, "el motor responde que falta el permiso");
+        assert!(pide_permisos(&r), "cuerpo: {}", r.cuerpo);
+    }
+
+    #[test]
+    fn con_el_permiso_aprobado_no_hay_boton() {
+        let reglas = aprobar(&reglas_propuestas(), ID_CARTERA);
+        let r = motor::preguntar(&andina(), "¿Cuánto nos debe Café Altura?", HOY, &reglas);
+        assert!(!pide_permisos(&r), "cuerpo: {}", r.cuerpo);
+    }
+
+    #[test]
+    fn una_respuesta_normal_o_un_no_se_no_mandan_a_permisos() {
+        let reglas = reglas_propuestas();
+        let c = andina();
+        for pregunta in [
+            "¿Cómo va Hotel Casa Verde?",
+            "¿Cuál es el precio del dólar mañana?",
+        ] {
+            let r = motor::preguntar(&c, pregunta, HOY, &reglas);
+            assert!(!pide_permisos(&r), "{pregunta}: {}", r.cuerpo);
+        }
     }
 }

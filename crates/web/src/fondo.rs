@@ -563,6 +563,7 @@ pub fn CapaFondo() -> impl IntoView {
     view! {
         <div class="capa-fondo" aria-hidden="true"></div>
         <div class="capa-imagen" class:visible=con_imagen aria-hidden="true" style:background-image=imagen_css></div>
+        <div class="capa-velo" aria-hidden="true"></div>
     }
 }
 

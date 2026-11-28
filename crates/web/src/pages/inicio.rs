@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use leptos::{html, prelude::*};
 use memoria::fecha::{Fecha, HOY};
-use memoria::model::{Accion, Cita, Corpus, Etapa, TipoAccion, Tono};
+use memoria::formato::pct_texto;
+use memoria::model::{Accion, Area, Cita, Corpus, Etapa, Nivel, ReglaCompartir, TipoAccion, Tono};
 use memoria::motor;
+use memoria::permisos::nivel_para;
 
 use crate::components::{
     AppShell, Avatar, ChipFuente, Cifra, Encabezado, Estado, PanelAprobacion, Tarjeta,
@@ -224,8 +226,43 @@ pub struct Indicador {
     pub tono: Tono,
 }
 
-/// Los tres números del mes del Home de Mycelium (material de Mycelium, p. 3).
-pub fn indicadores(hoy: Fecha) -> Vec<Indicador> {
+/// Pedidos a tiempo del mes, con espacio duro antes del signo.
+const PEDIDOS_A_TIEMPO: &str = "96\u{a0}%";
+/// En lugar de la cifra de cartera vencida cuando Finanzas no la comparte con Ventas.
+const SIN_CARTERA_VALOR: &str = "Finanzas aún no la comparte";
+const SIN_CARTERA_NOTA: &str = "Pídele el sí a Martín en Permisos.";
+/// Lo que Ventas lee de la cartera de Finanzas, para emparejar con `nivel_para`.
+const DATO_CARTERA: &str = "cartera";
+
+/// La tarjeta de cartera vencida según lo que Finanzas comparte: sin permiso no hay cifra ni
+/// meta, con resumen la cifra y la meta, y con la cartera completa también el cambio del mes.
+fn indicador_cartera(nivel: Nivel) -> Indicador {
+    let etiqueta = "Cartera vencida";
+    match nivel {
+        Nivel::Nunca => Indicador {
+            etiqueta,
+            valor: SIN_CARTERA_VALOR,
+            nota: SIN_CARTERA_NOTA.to_string(),
+            tono: Tono::Neutro,
+        },
+        Nivel::SoloResumen => Indicador {
+            etiqueta,
+            valor: "$38M",
+            nota: "Meta por debajo de $15M".to_string(),
+            tono: Tono::Riesgo,
+        },
+        Nivel::Completo => Indicador {
+            etiqueta,
+            valor: "$38M",
+            nota: "Meta por debajo de $15M, +$9M vs. octubre".to_string(),
+            tono: Tono::Riesgo,
+        },
+    }
+}
+
+/// Los tres números del mes del Home de Mycelium (material de Mycelium, p. 3). La cartera
+/// vencida depende de lo que Finanzas comparte con Ventas.
+pub fn indicadores(hoy: Fecha, reglas: &[ReglaCompartir]) -> Vec<Indicador> {
     let faltan = hoy.dias_hasta(CIERRE_DE_MES).max(0);
     let dias = if faltan == 1 {
         "1 día".to_string()
@@ -239,16 +276,16 @@ pub fn indicadores(hoy: Fecha) -> Vec<Indicador> {
             nota: format!("Meta $450M, faltan {dias}"),
             tono: Tono::Atencion,
         },
-        Indicador {
-            etiqueta: "Cartera vencida",
-            valor: "$38M",
-            nota: "Meta por debajo de $15M, +$9M vs. octubre".to_string(),
-            tono: Tono::Riesgo,
-        },
+        indicador_cartera(nivel_para(
+            reglas,
+            Area::Finanzas,
+            Area::Ventas,
+            DATO_CARTERA,
+        )),
         Indicador {
             etiqueta: "Pedidos a tiempo",
-            valor: "96 %",
-            nota: "Meta 95 %, +2 puntos vs. octubre".to_string(),
+            valor: PEDIDOS_A_TIEMPO,
+            nota: format!("Meta {}, +2 puntos vs. octubre", pct_texto(95)),
             tono: Tono::Bien,
         },
     ]
@@ -385,6 +422,11 @@ pub fn AvisoAccion(ap: Aprobacion) -> impl IntoView {
     }
 }
 
+/// Nombre accesible del botón "Ver": dice de qué borrador habla, porque hay uno por fila.
+fn nombre_boton_ver(asunto: &str) -> String {
+    format!("Ver: {asunto}")
+}
+
 /// Una acción de la Bandeja: honguito, qué es, de dónde salió y el botón para verla.
 /// "destacada" marca la primera pendiente: es el botón principal de la pantalla.
 #[component]
@@ -397,7 +439,7 @@ pub fn FilaAccion(
     let subtitulo = subtitulo_accion(&accion, &dueno);
     let primera = fuente_principal(&accion.fuentes).cloned();
     let otras = accion.fuentes.len().saturating_sub(1);
-    let nombre_boton = format!("Ver: {}", accion.asunto);
+    let nombre_boton = nombre_boton_ver(&accion.asunto);
     let id = accion.id.clone();
     let estado = ap.estado;
     let situacion = {
@@ -556,12 +598,17 @@ pub fn Inicio() -> impl IntoView {
             }
         })
         .collect_view();
-    let kpis = indicadores(HOY)
-        .into_iter()
-        .map(|k| {
-            view! { <Cifra valor=k.valor.to_string() etiqueta=k.etiqueta.to_string() nota=k.nota tono=k.tono /> }
-        })
-        .collect_view();
+    // La cartera vencida lee las reglas: si Martín aprueba la cartera en Permisos, aparece la cifra.
+    let kpis = move || {
+        estado
+            .reglas
+            .with(|r| indicadores(HOY, r))
+            .into_iter()
+            .map(|k| {
+                view! { <Cifra valor=k.valor.to_string() etiqueta=k.etiqueta.to_string() nota=k.nota tono=k.tono /> }
+            })
+            .collect_view()
+    };
     let ruta_visita = visita
         .map(|id| format!("/visita/{id}"))
         .unwrap_or_else(|| "/enfriandose".to_string());
@@ -627,7 +674,7 @@ pub fn Inicio() -> impl IntoView {
 mod tests {
     use super::*;
     use memoria::corpus::andina;
-    use memoria::model::ReglaCompartir;
+    use memoria::model::EstadoRegla;
     use memoria::permisos::{aprobar, reglas_propuestas};
 
     /// Las reglas con la cartera de Finanzas ya aprobada por Martín.
@@ -775,25 +822,93 @@ mod tests {
         assert_eq!(id_para_visita(&vacio), None);
     }
 
+    /// La regla de la cartera de Finanzas a Ventas, con el estado y el nivel que se pidan.
+    fn cartera(estado: EstadoRegla, nivel: Nivel) -> Vec<ReglaCompartir> {
+        reglas_propuestas()
+            .into_iter()
+            .map(|r| {
+                if r.id == "fin-ventas-cartera" {
+                    ReglaCompartir { estado, nivel, ..r }
+                } else {
+                    r
+                }
+            })
+            .collect()
+    }
+
     #[test]
     fn los_indicadores_cuentan_los_dias_que_faltan() {
-        let k = indicadores(HOY);
+        let reglas = cartera_aprobada();
+        let k = indicadores(HOY, &reglas);
         assert_eq!(k.len(), 3);
         assert_eq!(
             (k[0].valor, k[1].valor, k[2].valor),
-            ("$412M", "$38M", "96 %")
+            ("$412M", "$38M", "96\u{a0}%")
         );
         assert_eq!(k[0].nota, "Meta $450M, faltan 7 días");
+        assert_eq!(k[2].nota, "Meta 95\u{a0}%, +2 puntos vs. octubre");
         assert!(
-            indicadores(Fecha::new(2026, 11, 29))[0]
+            indicadores(Fecha::new(2026, 11, 29), &reglas)[0]
                 .nota
                 .ends_with("faltan 1 día")
         );
         assert!(
-            indicadores(Fecha::new(2026, 12, 5))[0]
+            indicadores(Fecha::new(2026, 12, 5), &reglas)[0]
                 .nota
                 .ends_with("faltan 0 días")
         );
+    }
+
+    #[test]
+    fn la_cartera_vencida_no_se_ve_sin_permiso() {
+        let sin_permiso = [
+            Vec::new(),
+            reglas_propuestas(),
+            cartera(EstadoRegla::Rechazada, Nivel::Completo),
+            cartera(EstadoRegla::Aprobada, Nivel::Nunca),
+            cartera(EstadoRegla::Propuesta, Nivel::Completo),
+        ];
+        for reglas in sin_permiso {
+            let k = indicadores(HOY, &reglas);
+            assert_eq!(k[1].etiqueta, "Cartera vencida");
+            assert_eq!(k[1].valor, "Finanzas aún no la comparte");
+            let texto = format!("{:?}", k[1]);
+            for cifra in ["38M", "15M", "9M", "$"] {
+                assert!(!texto.contains(cifra), "{cifra} en {texto}");
+            }
+            // Las otras dos cifras no dependen de Finanzas.
+            assert_eq!((k[0].valor, k[2].valor), ("$412M", "96\u{a0}%"));
+        }
+    }
+
+    #[test]
+    fn con_resumen_o_completo_la_cartera_vencida_muestra_la_cifra() {
+        let resumen = indicadores(HOY, &cartera(EstadoRegla::Aprobada, Nivel::SoloResumen));
+        assert_eq!(resumen[1].valor, "$38M");
+        assert!(!resumen[1].nota.contains("$9M"), "{}", resumen[1].nota);
+        let completo = indicadores(HOY, &cartera(EstadoRegla::Aprobada, Nivel::Completo));
+        assert_eq!(completo[1].valor, "$38M");
+        assert_eq!(
+            completo[1].nota,
+            "Meta por debajo de $15M, +$9M vs. octubre"
+        );
+        assert_eq!(completo[1].tono, Tono::Riesgo);
+    }
+
+    #[test]
+    fn el_boton_ver_nombra_el_borrador() {
+        assert_eq!(
+            nombre_boton_ver("Precio para Casa Verde"),
+            "Ver: Precio para Casa Verde"
+        );
+        let c = andina();
+        for a in motor::bandeja(&c, HOY, &cartera_aprobada()) {
+            let nombre = nombre_boton_ver(&a.asunto);
+            assert!(
+                nombre.starts_with("Ver: ") && nombre.ends_with(&a.asunto),
+                "{nombre}"
+            );
+        }
     }
 
     #[test]
@@ -862,8 +977,10 @@ mod tests {
     fn ningun_texto_de_la_pantalla_lleva_raya_larga() {
         let c = andina();
         let mut todo = String::new();
-        for k in indicadores(HOY) {
-            todo.push_str(&format!("{k:?}"));
+        for reglas in [Vec::new(), cartera_aprobada()] {
+            for k in indicadores(HOY, &reglas) {
+                todo.push_str(&format!("{k:?}"));
+            }
         }
         for a in motor::bandeja(&c, HOY, &cartera_aprobada()) {
             todo.push_str(&subtitulo_accion(&a, "Martín"));

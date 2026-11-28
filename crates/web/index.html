@@ -5,8 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#11120e" />
     <title>Mycelium</title>
+    <noscript><style>.cargando { display: none; }</style></noscript>
     <link data-trunk rel="css" href="style/main.css" />
     <link data-trunk rel="rust" data-wasm-opt="z" data-wasm-opt-params="--all-features" />
   </head>
-  <body></body>
+  <body>
+    <!-- Indicador de carga: main.rs lo quita en cuanto la app se monta. -->
+    <div id="cargando" class="cargando" role="status" aria-live="polite">
+      <span class="cargando-orbe" aria-hidden="true"></span>
+      <span class="cargando-marca">Mycelium</span>
+      <span class="cargando-texto">Preparando tu espacio de ventas</span>
+    </div>
+    <noscript>
+      <div class="sin-js" role="alert">
+        <strong>Mycelium necesita JavaScript</strong>
+        Este prototipo corre en tu navegador y no abre sin JavaScript. Actívalo o prueba con otro navegador.
+      </div>
+    </noscript>
+  </body>
 </html>

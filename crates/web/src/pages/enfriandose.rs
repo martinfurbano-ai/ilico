@@ -70,10 +70,8 @@ pub(super) fn cuando(dias_atras: i64) -> String {
     }
 }
 
-/// "8 %", con espacio, como en el resto del producto.
-pub(super) fn pct_texto(pct: u8) -> String {
-    format!("{pct}\u{a0}%")
-}
+/// "8 %", con espacio duro, como en el resto del producto (vive en memoria, junto al motor).
+pub(super) use memoria::formato::pct_texto;
 
 /// 7 se dice "1 semana", 14 "2 semanas"; lo que no es múltiplo de 7 queda en días.
 fn texto_umbral(dias: i64) -> String {
@@ -85,6 +83,16 @@ fn texto_umbral(dias: i64) -> String {
         );
     }
     dias_texto(dias)
+}
+
+/// Resumen de una línea para el teléfono: "3 en silencio · $24.500.000 en juego".
+/// Sin valor en juego (cero) queda solo la cantidad.
+fn resumen_compacto(cantidad: usize, en_juego: u64) -> String {
+    let base = format!("{cantidad} en silencio");
+    if en_juego == 0 {
+        return base;
+    }
+    format!("{base} · {} en juego", pesos(en_juego))
 }
 
 fn resumen_frios(cantidad: usize, dias: i64) -> String {
@@ -376,8 +384,10 @@ pub fn Enfriandose() -> impl IntoView {
                         return view! { <SinClientesFrios umbral=umbral /> }.into_any();
                     }
                     let en_juego: u64 = frios.iter().map(|f| f.cliente.valor).sum();
+                    let compacto = resumen_compacto(frios.len(), en_juego);
                     view! {
-                        <div class="rejilla">
+                        <p class="texto resumen-compacto">{compacto}</p>
+                        <div class="rejilla cifras-frios">
                             <Cifra
                                 valor=frios.len().to_string()
                                 etiqueta="Clientes en silencio".to_string()
@@ -469,7 +479,7 @@ fn TarjetaFrio(frio: ClienteFrio) -> impl IntoView {
                     <h2 class="titulo-m">{cliente.nombre.clone()}</h2>
                     <span class="texto-3">{contacto}</span>
                 </div>
-                <div class="pila" style="gap: 2px; align-items: flex-end">
+                <div class="pila cifra-silencio" style="gap: 2px; align-items: flex-end">
                     <span class=format!("cifra {}", clase_tono(tono))>{frio.dias_silencio}</span>
                     <span class="texto-3">"días sin respuesta"</span>
                 </div>
@@ -714,5 +724,28 @@ mod pruebas {
         for patron in [["rg", "b("], ["hs", "l("]] {
             assert!(!fuente.contains(&patron.concat()));
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a15 {
+    use super::*;
+
+    #[test]
+    fn el_resumen_compacto_cabe_en_una_linea_con_cantidad_y_valor() {
+        assert_eq!(
+            resumen_compacto(3, 24_500_000),
+            "3 en silencio · $24.500.000 en juego"
+        );
+        assert_eq!(
+            resumen_compacto(1, 900_000),
+            "1 en silencio · $900.000 en juego"
+        );
+    }
+
+    #[test]
+    fn sin_valor_en_juego_solo_dice_cuantos_y_no_tiene_raya_larga() {
+        assert_eq!(resumen_compacto(2, 0), "2 en silencio");
+        assert!(!resumen_compacto(2, 5_000_000).contains('\u{2014}'));
     }
 }

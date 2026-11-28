@@ -5,6 +5,7 @@
 //! registros reales del corpus.
 
 use crate::fecha::Fecha;
+use crate::formato::pct_texto;
 use crate::model::{
     Accion, Area, Brief, Cita, Cliente, ClienteFrio, Corpus, Decision, DecisionDescuento, Etapa,
     Factura, Fuente, Hallazgo, Hilo, Mapa, Nivel, Nodo, NodoMapa, Pedido, Registro, ReglaCompartir,
@@ -648,11 +649,12 @@ fn texto_pedido_a_martin(
     nivel: Nivel,
     pct: &str,
 ) -> Option<(String, String)> {
+    let pct = pct_texto(pct);
     if nivel == Nivel::Nunca {
         return Some((
-            format!("{} pide {pct} %: ¿está al día?", cli.nombre),
+            format!("{} pide {pct}: ¿está al día?", cli.nombre),
             format!(
-                "Martín, {} pide {pct} % de descuento y Ventas no ve la cartera. ¿Me confirmas si está al día antes de que le responda? Gracias, Sofía",
+                "Martín, {} pide {pct} de descuento y Ventas no ve la cartera. ¿Me confirmas si está al día antes de que le responda? Gracias, Sofía",
                 cli.nombre
             ),
         ));
@@ -661,18 +663,18 @@ fn texto_pedido_a_martin(
     let primera = vencidas.first()?;
     if nivel == Nivel::SoloResumen {
         return Some((
-            format!("{} pide {pct} %: ¿ya pagó lo vencido?", cli.nombre),
+            format!("{} pide {pct}: ¿ya pagó lo vencido?", cli.nombre),
             format!(
-                "Martín, {} pide {pct} % de descuento y tiene {} vencidos. ¿Me confirmas si ya pagó antes de que le responda? Gracias, Sofía",
+                "Martín, {} pide {pct} de descuento y tiene {} vencidos. ¿Me confirmas si ya pagó antes de que le responda? Gracias, Sofía",
                 cli.nombre,
                 pesos(total(&vencidas))
             ),
         ));
     }
     Some((
-        format!("{} pide {pct} %: ¿ya pagó la {}?", cli.nombre, primera.id),
+        format!("{} pide {pct}: ¿ya pagó la {}?", cli.nombre, primera.id),
         format!(
-            "Martín, {} pide {pct} % de descuento y la {} lleva {} vencida. ¿Me confirmas si ya pagó antes de que le responda? Gracias, Sofía",
+            "Martín, {} pide {pct} de descuento y la {} lleva {} vencida. ¿Me confirmas si ya pagó antes de que le responda? Gracias, Sofía",
             cli.nombre,
             primera.id,
             dias_texto(dias_vencida(primera, hoy))
@@ -796,11 +798,14 @@ fn hallazgo_descuento_con_deuda(c: &Corpus, hoy: Fecha, nivel: Nivel) -> Option<
             .rev()
             .find(|r| etiqueta(r, "pide_descuento").is_some())?;
         let pct = etiqueta(pedido, "pide_descuento")?;
-        let cita_pedido = cita(pedido, &format!("Pide {pct} % en el próximo pedido"));
+        let cita_pedido = cita(
+            pedido,
+            &format!("Pide {} en el próximo pedido", pct_texto(pct)),
+        );
         if nivel == Nivel::Nunca {
             return Some(Hallazgo {
                 id: format!("h-descuento-{}", cli.id),
-                titulo: format!("{} pide {pct} % de descuento", cli.nombre),
+                titulo: format!("{} pide {} de descuento", cli.nombre, pct_texto(pct)),
                 detalle: TEXTO_SIN_CARTERA.to_string(),
                 tono: Tono::Atencion,
                 cliente_id: Some(cli.id.clone()),
@@ -819,8 +824,9 @@ fn hallazgo_descuento_con_deuda(c: &Corpus, hoy: Fecha, nivel: Nivel) -> Option<
         let (titulo, detalle) = if nivel == Nivel::SoloResumen {
             (
                 format!(
-                    "{} pide {pct} % de descuento, pero tiene {} vencidos",
+                    "{} pide {} de descuento, pero tiene {} vencidos",
                     cli.nombre,
+                    pct_texto(pct),
                     pesos(total(&vencidas))
                 ),
                 "Finanzas comparte solo un resumen. No conviene dar descuento antes de cobrar."
@@ -851,6 +857,7 @@ fn detalle_descuento_con_deuda(
     promesa: Option<(&Registro, &str)>,
     hoy: Fecha,
 ) -> (String, String) {
+    let pct = pct_texto(pct);
     let abiertas = facturas_abiertas(c, &cli.id);
     let proxima = abiertas
         .iter()
@@ -868,7 +875,7 @@ fn detalle_descuento_con_deuda(
         .unwrap_or_default();
     (
         format!(
-            "{} pide {pct} % de descuento, pero debe {}",
+            "{} pide {pct} de descuento, pero debe {}",
             cli.nombre,
             pesos(total(&abiertas))
         ),
@@ -1176,7 +1183,8 @@ fn problemas_abiertos(
     };
     let del_comite = subida.map(|(d, pct)| {
         format!(
-            "El comité decidió subir {pct} % el precio del café desde enero ({}): conviene cerrar antes de que suba",
+            "El comité decidió subir {} el precio del café desde enero ({}): conviene cerrar antes de que suba",
+            pct_texto(pct),
             dia_mes(d.fecha)
         )
     });
@@ -1388,7 +1396,9 @@ fn razon_subida(pct: u8, subida: u8, d: &Decision) -> String {
         "se come parte de"
     };
     format!(
-        "Un {pct} % {efecto} la subida de {subida} % que el comité aprobó para enero ({}{minuto}).",
+        "Un {} {efecto} la subida de {} que el comité aprobó para enero ({}{minuto}).",
+        pct_texto(pct),
+        pct_texto(subida),
         dia_mes(d.fecha)
     )
 }
@@ -1396,11 +1406,15 @@ fn razon_subida(pct: u8, subida: u8, d: &Decision) -> String {
 fn razon_precio(pct: u8, lista: Option<u64>, nivel: Nivel) -> String {
     match (lista, nivel) {
         (Some(p), Nivel::Completo | Nivel::SoloResumen) => format!(
-            "Con {pct} % el kilo baja de {} a {}.",
+            "Con {} el kilo baja de {} a {}.",
+            pct_texto(pct),
             pesos(p),
             pesos(p * u64::from(100 - pct.min(100)) / 100)
         ),
-        _ => format!("El {pct} % se aplica sobre el precio de la Lista de precios 2026."),
+        _ => format!(
+            "El {} se aplica sobre el precio de la Lista de precios 2026.",
+            pct_texto(pct)
+        ),
     }
 }
 
@@ -1422,9 +1436,12 @@ fn veredicto_y_condicion(
     }
     if vencidas.is_empty() {
         let v = if recomendado >= pct {
-            format!("Sí, puedes dar {pct} %.")
+            format!("Sí, puedes dar {}.", pct_texto(pct))
         } else {
-            format!("Da {recomendado} %, que es el tope para un cliente al día.")
+            format!(
+                "Da {}, que es el tope para un cliente al día.",
+                pct_texto(recomendado)
+            )
         };
         return (v, None);
     }
@@ -1442,9 +1459,16 @@ fn veredicto_y_condicion(
         )
     };
     let veredicto = if recomendado < pct {
-        format!("No des {pct} % ahora. Ofrece {recomendado} % en el próximo pedido {que_pague}.")
+        format!(
+            "No des {} ahora. Ofrece {} en el próximo pedido {que_pague}.",
+            pct_texto(pct),
+            pct_texto(recomendado)
+        )
     } else {
-        format!("Puedes dar {recomendado} % en el próximo pedido, {que_pague}.")
+        format!(
+            "Puedes dar {} en el próximo pedido, {que_pague}.",
+            pct_texto(recomendado)
+        )
     };
     (veredicto, Some(condicion))
 }
@@ -1477,8 +1501,9 @@ fn borrador_descuento(
             "Martín (finanzas)".to_string(),
             format!("¿{} está al día?", cli.nombre),
             format!(
-                "Martín, {} pide {pct} % de descuento en su próximo pedido y Ventas no ve la cartera. ¿Me confirmas si está al día antes de responderle? Gracias, Sofía",
-                cli.nombre
+                "Martín, {} pide {} de descuento en su próximo pedido y Ventas no ve la cartera. ¿Me confirmas si está al día antes de responderle? Gracias, Sofía",
+                cli.nombre,
+                pct_texto(pct)
             ),
             citas,
         );
@@ -1489,7 +1514,8 @@ fn borrador_descuento(
     }
     let cuerpo = if vencidas.is_empty() {
         format!(
-            "Hola {nombre}, listo: para tu próximo pedido te damos {recomendado} % de descuento. {FIRMA}"
+            "Hola {nombre}, listo: para tu próximo pedido te damos {} de descuento. {FIRMA}",
+            pct_texto(recomendado)
         )
     } else {
         let condicion = if nivel == Nivel::Completo {
@@ -1498,7 +1524,8 @@ fn borrador_descuento(
             "lo vencido queda pagado".to_string()
         };
         format!(
-            "Hola {nombre}, gracias por escribirnos. Para tu próximo pedido podemos darte {recomendado} % de descuento si {condicion} esta semana. ¿Te parece? {FIRMA}"
+            "Hola {nombre}, gracias por escribirnos. Para tu próximo pedido podemos darte {} de descuento si {condicion} esta semana. ¿Te parece? {FIRMA}",
+            pct_texto(recomendado)
         )
     };
     accion(
@@ -2037,7 +2064,8 @@ fn intencion_precio_cafe(c: &Corpus, q: &Consulta, _hoy: Fecha) -> Option<Respue
     let aviso = subida
         .map(|(_, pct)| {
             format!(
-                " El comité decidió subirlo {pct} % desde enero: quedaría en {}.",
+                " El comité decidió subirlo {} desde enero: quedaría en {}.",
+                pct_texto(pct),
                 pesos(p * u64::from(100 + u32::from(pct)) / 100)
             )
         })
@@ -2112,13 +2140,8 @@ fn intencion_estado(c: &Corpus, q: &Consulta, hoy: Fecha) -> Option<Respuesta> {
         fuentes.extend(cita_cartera(c, q.cartera, "Hoja de cartera"));
     }
     let frase_plazo = plazo.map(|p| format!(" {p}.")).unwrap_or_default();
-    // Un cliente ganado no tiene una oportunidad abierta: su valor puede coincidir con lo que debe
-    // (en Andina pasa con Café Altura), así que sin la cartera completa no se muestra.
-    let oportunidad = if cli.etapa == Etapa::Ganado && q.cartera != Nivel::Completo {
-        String::new()
-    } else {
-        format!(" con una oportunidad de {}", pesos(cli.valor))
-    };
+    // El valor de pipeline no es cartera: se muestra igual con cualquier nivel de permiso.
+    let oportunidad = format!(" con una oportunidad de {}", pesos(cli.valor));
     Some(Respuesta {
         items,
         fuentes,
@@ -2490,7 +2513,7 @@ mod tests {
         );
         assert!(b.problemas_abiertos.iter().any(|p| p.contains("11 días")));
         assert!(
-            b.problemas_abiertos.iter().any(|p| p.contains("6 %")),
+            b.problemas_abiertos.iter().any(|p| p.contains("6\u{a0}%")),
             "decision del comité"
         );
         assert!(
@@ -2539,11 +2562,11 @@ mod tests {
         let razones = d.razones.join(" | ");
         assert!(razones.contains("$18.400.000"));
         assert!(razones.contains("13 días"));
-        assert!(razones.contains("6 %"), "subida de enero: {razones}");
+        assert!(razones.contains("6\u{a0}%"), "subida de enero: {razones}");
         let b = d.borrador.expect("borrador a Martín Rey");
         assert_eq!(b.tipo, TipoAccion::BorradorWhatsApp);
         assert!(b.para.contains("Martín Rey"));
-        assert!(b.cuerpo.contains("5 %") && b.cuerpo.contains("FAC-1019"));
+        assert!(b.cuerpo.contains("5\u{a0}%") && b.cuerpo.contains("FAC-1019"));
         assert!(!d.fuentes.is_empty());
     }
 
@@ -3074,7 +3097,7 @@ mod cartera_por_nivel {
                 assert!(!texto.contains(malo), "{malo} en {texto}");
             }
             assert!(
-                texto.contains("Café Altura") && texto.contains("8 %"),
+                texto.contains("Café Altura") && texto.contains("8\u{a0}%"),
                 "{texto}"
             );
         }
@@ -3113,7 +3136,7 @@ mod cartera_por_nivel {
             .expect("hallazgo");
         assert_eq!(h.detalle, TEXTO_SIN_CARTERA);
         assert!(
-            h.titulo.contains("8 %") && !h.titulo.contains("debe"),
+            h.titulo.contains("8\u{a0}%") && !h.titulo.contains("debe"),
             "{}",
             h.titulo
         );
@@ -3182,16 +3205,81 @@ mod cartera_por_nivel {
                 "{texto}"
             );
         }
-        // Casa Verde no es cartera: su oportunidad abierta se sigue mostrando.
+        // El valor de pipeline no es cartera (el de Café Altura ya no coincide con su deuda):
+        // la oportunidad se muestra siempre, con o sin permiso.
         let casa = v_preguntar(&c, "¿Cómo va Hotel Casa Verde?", &[]);
         assert!(casa.cuerpo.contains("oportunidad de"), "{}", casa.cuerpo);
-        // Con la cartera completa, el estado de Café Altura queda como hoy.
-        let completo = v_preguntar(&c, "¿Cómo va Café Altura?", &con_nivel(Nivel::Completo));
-        assert!(
-            completo.cuerpo.contains("oportunidad de $12.600.000"),
-            "{}",
-            completo.cuerpo
-        );
+        for reglas in [
+            Vec::new(),
+            reglas_propuestas(),
+            con_nivel(Nivel::Nunca),
+            con_nivel(Nivel::SoloResumen),
+            con_nivel(Nivel::Completo),
+        ] {
+            let altura = v_preguntar(&c, "¿Cómo va Café Altura?", &reglas);
+            assert!(
+                altura.cuerpo.contains("con una oportunidad de $12.600.000"),
+                "{}",
+                altura.cuerpo
+            );
+        }
+    }
+
+    #[test]
+    fn el_valor_de_pipeline_de_altura_no_coincide_con_su_deuda() {
+        let c = andina();
+        let altura = c
+            .clientes
+            .iter()
+            .find(|x| x.id == "cafe-altura")
+            .expect("Altura");
+        assert_eq!(altura.valor, 12_600_000);
+        assert!(MONTOS.iter().all(|m| !m.contains("12.600.000")));
+    }
+
+    #[test]
+    fn los_textos_del_motor_escriben_el_porcentaje_con_espacio_duro() {
+        // Citas literales de datos del corpus (título de la decisión, correo del cliente).
+        const DEL_CORPUS: [&str; 4] = [
+            "Subir 6 % el precio del café desde enero",
+            "subir 6 % el precio del café desde enero",
+            "Pide 8 % de descuento",
+            "nos puedes dar 8 % de descuento",
+        ];
+        fn con_espacio_normal(texto: &str) -> bool {
+            let chars: Vec<char> = texto.chars().collect();
+            chars
+                .windows(3)
+                .any(|w| w[0].is_ascii_digit() && w[1] == ' ' && w[2] == '%')
+        }
+        let c = andina();
+        let mut textos = Vec::new();
+        for reglas in [
+            Vec::new(),
+            reglas_propuestas(),
+            con_nivel(Nivel::Nunca),
+            con_nivel(Nivel::SoloResumen),
+            con_nivel(Nivel::Completo),
+        ] {
+            textos.extend(salidas(&c, &reglas));
+            for cli in &c.clientes {
+                for pct in [5, 8, 12] {
+                    textos.push(format!(
+                        "{:?}",
+                        evaluar_descuento(&c, &cli.id, pct, HOY, &reglas)
+                    ));
+                }
+            }
+        }
+        for mut t in textos {
+            for lit in DEL_CORPUS {
+                t = t.replace(lit, "");
+            }
+            assert!(
+                !con_espacio_normal(&t),
+                "porcentaje con espacio normal en {t}"
+            );
+        }
     }
 
     #[test]

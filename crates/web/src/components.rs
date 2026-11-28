@@ -525,7 +525,8 @@ fn Hoja(
             node_ref=panel
             on:keydown=al_teclear
         >
-            {children()}
+            // El vidrio vive en el casco fijo; el scroll va adentro para que el borde no se corte.
+            <div class="panel-desplazable">{children()}</div>
         </div>
     }
 }
@@ -628,6 +629,7 @@ fn CuerpoAprobacion(
                 }
             }}
             <DeDondeSalio citas=accion.fuentes.clone() />
+            <div class="panel-acciones">
             <div class="fila-h">
                 <Boton
                     texto=primaria
@@ -646,6 +648,7 @@ fn CuerpoAprobacion(
                 />
             </div>
             <p class="texto-3">"Nada sale sin tu sí."</p>
+            </div>
         </Hoja>
     }
 }

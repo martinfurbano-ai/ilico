@@ -140,6 +140,12 @@ fn texto_ver(a: &Accion) -> String {
     .to_string()
 }
 
+/// Nombre accesible del botón de una tarjeta: lo que dice el botón y de qué hallazgo habla.
+/// Empieza por el texto visible (así un lector de voz lo reconoce) y sigue con el contexto.
+fn nombre_accesible(texto_visible: &str, titulo_hallazgo: &str) -> String {
+    format!("{texto_visible}: {titulo_hallazgo}")
+}
+
 /// Lo que quedó hecho cuando Sofía dio su sí. Mycelium solo deja borradores: ella envía.
 fn texto_resultado(a: &Accion) -> String {
     match a.tipo {
@@ -354,14 +360,14 @@ pub fn PrimerDia() -> impl IntoView {
 #[component]
 fn BotonVer(
     #[prop(into)] texto: Signal<String>,
-    aria: String,
+    #[prop(into)] aria: Signal<String>,
     al_hacer_clic: Callback<()>,
 ) -> impl IntoView {
     view! {
         <button
             type="button"
             class="boton boton-secundario"
-            aria-label=aria
+            aria-label=move || aria.get()
             on:click=move |_| al_hacer_clic.run(())
         >
             {move || texto.get()}
@@ -397,7 +403,7 @@ fn vista_hallazgo(h: Hallazgo, abrir: Callback<Accion>) -> impl IntoView {
     let resultado = accion.as_ref().map(texto_resultado).unwrap_or_default();
     let boton = accion.map(|a| {
         let base = texto_ver(&a);
-        let aria = format!("{base}: {}", h.titulo);
+        let titulo = h.titulo.clone();
         let (hecha, descartada) = (hecha.clone(), descartada.clone());
         let texto = Signal::derive(move || {
             if hecha() {
@@ -408,6 +414,7 @@ fn vista_hallazgo(h: Hallazgo, abrir: Callback<Accion>) -> impl IntoView {
                 base.clone()
             }
         });
+        let aria = Signal::derive(move || nombre_accesible(&texto.get(), &titulo));
         view! { <BotonVer texto=texto aria=aria al_hacer_clic=Callback::new(move |_| abrir.run(a.clone())) /> }
     });
     view! {
@@ -585,5 +592,33 @@ mod pruebas {
         assert_eq!(id_visita(&lista), "b");
         assert_eq!(id_visita(&lista[..1]), "a");
         assert_eq!(id_visita(&[]), "hotel-casa-verde");
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a15 {
+    use super::*;
+
+    #[test]
+    fn el_nombre_accesible_empieza_por_el_texto_visible_y_nombra_el_hallazgo() {
+        let titulo = "Café Altura lleva 28 días sin pagar";
+        for visible in [
+            "Ver el borrador del correo",
+            "Ver el borrador de WhatsApp",
+            "Ver otra vez el borrador",
+            "Volver a ver el borrador",
+        ] {
+            let nombre = nombre_accesible(visible, titulo);
+            assert!(nombre.starts_with(visible), "{nombre}");
+            assert!(nombre.ends_with(titulo), "{nombre}");
+            assert!(!nombre.contains('\u{2014}'));
+        }
+    }
+
+    #[test]
+    fn dos_botones_iguales_se_distinguen_por_su_hallazgo() {
+        let a = nombre_accesible("Ver el borrador del correo", "Hallazgo uno");
+        let b = nombre_accesible("Ver el borrador del correo", "Hallazgo dos");
+        assert_ne!(a, b);
     }
 }

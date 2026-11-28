@@ -192,7 +192,7 @@ fn restriccion(n: Nivel) -> u8 {
 /// restrictiva. Sin regla aprobada, es Nunca.
 pub fn nivel_para(reglas: &[ReglaCompartir], de: Area, a: Area, dato: &str) -> Nivel {
     let buscado = normalizar(dato.trim());
-    if buscado.is_empty() {
+    if buscado.trim().is_empty() {
         return Nivel::Nunca;
     }
     reglas
@@ -200,7 +200,9 @@ pub fn nivel_para(reglas: &[ReglaCompartir], de: Area, a: Area, dato: &str) -> N
         .filter(|r| r.estado == EstadoRegla::Aprobada)
         .filter(|r| {
             let dato_regla = normalizar(&r.dato);
-            r.de == de
+            // Un dato vacío contiene a todos y todos lo contienen: no se empareja.
+            !dato_regla.trim().is_empty()
+                && r.de == de
                 && r.a == a
                 && (dato_regla.contains(&buscado) || buscado.contains(&dato_regla))
         })
@@ -506,6 +508,39 @@ mod tests {
         assert_eq!(
             nivel_para(&reglas, Area::Finanzas, Area::Ventas, "cartera"),
             Nivel::Completo
+        );
+    }
+
+    #[test]
+    fn nivel_para_ignora_reglas_con_el_dato_vacio() {
+        let regla = |dato: &str, nivel| ReglaCompartir {
+            id: "vacia".to_string(),
+            de: Area::Finanzas,
+            a: Area::Ventas,
+            dato: dato.to_string(),
+            nivel,
+            dueno_id: "martin".to_string(),
+            estado: EstadoRegla::Aprobada,
+            por_que: "prueba".to_string(),
+            revisa: "Amanita".to_string(),
+        };
+        // Un dato vacío, o que al normalizarse queda vacío, no empareja con nada.
+        for dato in ["", "   ", "\u{0301}"] {
+            let reglas = vec![regla(dato, Nivel::Completo)];
+            assert_eq!(
+                nivel_para(&reglas, Area::Finanzas, Area::Ventas, "cartera"),
+                Nivel::Nunca,
+                "dato {dato:?}"
+            );
+        }
+        // Y no tapa a la regla buena que sí empareja.
+        let reglas = vec![
+            regla("", Nivel::Nunca),
+            regla("Cartera", Nivel::SoloResumen),
+        ];
+        assert_eq!(
+            nivel_para(&reglas, Area::Finanzas, Area::Ventas, "cartera"),
+            Nivel::SoloResumen
         );
     }
 

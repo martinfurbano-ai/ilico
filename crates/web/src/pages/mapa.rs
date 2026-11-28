@@ -808,12 +808,15 @@ pub fn Mapa() -> impl IntoView {
 
     view! {
         <AppShell>
-            <Title text="Mapa vivo | Mycelium" />
+            <Title text="Mapa vivo · Mycelium" />
             <Encabezado
                 etiqueta="Mapa vivo".to_string()
                 titulo="Dónde vive lo que sabe Andina".to_string()
                 bajada="Celia leyó las fuentes que Laura conectó. Toca una fuente o un nombre y verás con qué se cruza.".to_string()
             />
+            <div class="fila-h solo-telefono">
+                <Boton texto="Definir permisos".to_string() variante=Variante::Primario al_hacer_clic=ir_a_permisos />
+            </div>
             <div class="dos-columnas">
                 <div class="pila">
                     <MapaVivo fuentes=fuentes />

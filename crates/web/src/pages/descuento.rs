@@ -492,7 +492,7 @@ fn CarteraBloqueada(nombre: String) -> impl IntoView {
                 "Sin saber cuánto debe, no puedo recomendarte un descuento firme. Pide el sí de Martín en Permisos y vuelvo con el número."
             </p>
             <div class="fila-h">
-                <A href="/permisos" attr:class="boton boton-primario">
+                <A href="/permisos?desde=descuento" attr:class="boton boton-primario">
                     "Ir a Permisos"
                 </A>
             </div>

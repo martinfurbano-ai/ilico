@@ -7,9 +7,9 @@
 use std::time::Duration;
 
 use leptos::{html, prelude::*};
-use leptos_router::hooks::use_navigate;
+use leptos_router::hooks::{use_navigate, use_query_map};
 use memoria::model::{Area, Auditoria, EstadoRegla, Nivel, Persona, ReglaCompartir, Tono};
-use memoria::permisos::{aprobar, rechazar, registro_auditoria, reglas_propuestas};
+use memoria::permisos::{aprobar, nivel_para, rechazar, registro_auditoria, reglas_propuestas};
 
 use crate::components::{
     AppShell, Avatar, Boton, Encabezado, Estado, Pensando, TamanoAvatar, Tarjeta, Variante,
@@ -21,6 +21,11 @@ const ESPERA_BANDEJA_MS: u64 = 1400;
 /// Id de la persona que es Sofía en el corpus: sus reglas no pasan por la Bandeja de nadie.
 const ID_SOFIA: &str = "sofia";
 const RUTA_SIGUIENTE: &str = "/primer-dia";
+const RUTA_DESCUENTO: &str = "/descuento";
+/// Valor de `?desde=` con el que /descuento manda a Sofía a aprobar la cartera.
+const DESDE_DESCUENTO: &str = "descuento";
+/// Lo que Ventas lee de la cartera de Finanzas, para emparejar con `nivel_para`.
+const DATO_CARTERA: &str = "cartera";
 /// Texto que recibe el foco por código: no dibuja aro.
 const SIN_ARO: &str = "outline: none";
 
@@ -224,6 +229,39 @@ fn respuesta_vigente(pedida_en: u32, actual: u32) -> bool {
     pedida_en == actual
 }
 
+/// Lo que se hace cuando llega el "sí" simulado del dueño: las reglas con esa ya aprobada, o
+/// None si la orden es de una generación anterior (hubo un reinicio) o la regla ya no existe.
+fn respuesta_simulada(
+    generacion_actual: u32,
+    generacion_de_la_orden: u32,
+    reglas: &[ReglaCompartir],
+    id: &str,
+) -> Option<Vec<ReglaCompartir>> {
+    if !respuesta_vigente(generacion_de_la_orden, generacion_actual) {
+        return None;
+    }
+    if !reglas.iter().any(|r| r.id == id) {
+        return None;
+    }
+    Some(aprobar(reglas, id))
+}
+
+/// El nivel que marca el selector: una regla cerrada no comparte nada, aunque guarde el nivel
+/// que Celia había propuesto.
+fn nivel_mostrado(r: &ReglaCompartir) -> Nivel {
+    if r.estado == EstadoRegla::Rechazada {
+        return Nivel::Nunca;
+    }
+    r.nivel
+}
+
+/// "Volver a Descuento" se ofrece solo a quien llegó desde ahí y ya dejó la cartera abierta
+/// (aprobada y con algún nivel distinto de Nunca).
+fn volver_a_descuento(desde: Option<&str>, reglas: &[ReglaCompartir]) -> bool {
+    desde == Some(DESDE_DESCUENTO)
+        && nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA) != Nivel::Nunca
+}
+
 fn clave_auditoria(l: &Auditoria) -> String {
     format!("{}|{}|{}|{}", l.honguito, l.que_hizo, l.permiso, l.cuando)
 }
@@ -272,13 +310,18 @@ pub fn Permisos() -> impl IntoView {
                     let pedida_en = generacion.get_untracked();
                     set_timeout(
                         move || {
-                            let vigente = generacion
-                                .try_get_untracked()
-                                .is_some_and(|actual| respuesta_vigente(pedida_en, actual));
-                            if !vigente {
+                            let nuevas = generacion.try_get_untracked().and_then(|actual| {
+                                estado
+                                    .reglas
+                                    .try_with_untracked(|r| {
+                                        respuesta_simulada(actual, pedida_en, r, &id)
+                                    })
+                                    .flatten()
+                            });
+                            let Some(nuevas) = nuevas else {
                                 return;
-                            }
-                            let _ = estado.reglas.try_update(|r| *r = aprobar(r, &id));
+                            };
+                            let _ = estado.reglas.try_set(nuevas);
                             let _ = en_bandeja.try_update(|v| *v = sin_id(v, &id));
                             let _ = aviso.try_set(aviso_aprobada(&dueno, &regla.dato, false));
                         },
@@ -293,7 +336,18 @@ pub fn Permisos() -> impl IntoView {
     let total = estado.reglas.with_untracked(Vec::len);
     let pendientes = move || total.saturating_sub(hechas.get());
     let registro = Memo::new(move |_| estado.reglas.with(|r| registro_auditoria(r)));
+    let navegar_descuento = navegar.clone();
     let al_siguiente = Callback::new(move |_| navegar(RUTA_SIGUIENTE, Default::default()));
+    let al_descuento =
+        Callback::new(move |_| navegar_descuento(RUTA_DESCUENTO, Default::default()));
+    // Quien vino de /descuento a aprobar la cartera puede volver cuando ya quedó abierta.
+    let consulta = use_query_map();
+    let puede_volver = Memo::new(move |_| {
+        let desde = consulta.read().get("desde");
+        estado
+            .reglas
+            .with(|r| volver_a_descuento(desde.as_deref(), r))
+    });
     let pedir_confirmacion = Callback::new(move |_| {
         confirmando.set(true);
         enfocar_luego(pregunta_reinicio);
@@ -408,6 +462,28 @@ pub fn Permisos() -> impl IntoView {
                         };
                         Some(vista)
                     }}
+                    {move || {
+                        puede_volver
+                            .get()
+                            .then(|| {
+                                view! {
+                                    <div>
+                                        <Boton
+                                            texto="Volver a Descuento".to_string()
+                                            variante=Variante::Primario
+                                            al_hacer_clic=al_descuento
+                                        />
+                                    </div>
+                                }
+                            })
+                    }}
+                    <div>
+                        <Boton
+                            texto="Ver mi primer día".to_string()
+                            variante=Variante::Secundario
+                            al_hacer_clic=al_siguiente
+                        />
+                    </div>
                 </div>
             </Tarjeta>
             <div class="dos-columnas">
@@ -530,7 +606,10 @@ fn FilaRegla(
                         style="min-height: 44px"
                         aria-label=format!("{}: {}", dato, etiqueta_segmento(n))
                         aria-pressed=move || {
-                            regla.get().is_some_and(|r| r.nivel == n).to_string()
+                            regla
+                                .get()
+                                .is_some_and(|r| nivel_mostrado(&r) == n)
+                                .to_string()
                         }
                         disabled=move || {
                             regla.get().is_none_or(|r| r.estado != EstadoRegla::Propuesta)
@@ -820,6 +899,97 @@ mod pruebas {
             "lo pedido despues sí llega"
         );
         assert_ne!(siguiente_generacion(u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn la_respuesta_simulada_aprueba_solo_si_sigue_la_generacion() {
+        let mut reglas = reglas_propuestas();
+        reglas = con_nivel(&reglas, "fin-ventas-cartera", Nivel::SoloResumen);
+        let copia = reglas.clone();
+        let nuevas = respuesta_simulada(2, 2, &reglas, "fin-ventas-cartera").expect("vigente");
+        assert_eq!(reglas, copia, "no muta la entrada");
+        let aprobada = nuevas
+            .iter()
+            .find(|r| r.id == "fin-ventas-cartera")
+            .expect("regla");
+        assert_eq!(aprobada.estado, EstadoRegla::Aprobada);
+        assert_eq!(
+            aprobada.nivel,
+            Nivel::SoloResumen,
+            "conserva el nivel que eligió Sofía"
+        );
+        assert_eq!(resueltas(&nuevas), 1);
+        // Tras un reinicio la respuesta pedida antes ya no cuenta.
+        assert_eq!(
+            respuesta_simulada(3, 2, &reglas, "fin-ventas-cartera"),
+            None
+        );
+        assert_eq!(
+            respuesta_simulada(0, u32::MAX, &reglas, "fin-ventas-cartera"),
+            None
+        );
+        // Y una regla que ya no existe no inventa nada.
+        assert_eq!(respuesta_simulada(2, 2, &reglas, "no-existe"), None);
+        assert_eq!(respuesta_simulada(2, 2, &[], "fin-ventas-cartera"), None);
+    }
+
+    #[test]
+    fn una_regla_cerrada_se_muestra_en_nunca_y_el_resto_en_su_nivel() {
+        let reglas = reglas_propuestas();
+        let cartera = reglas
+            .iter()
+            .find(|r| r.id == "fin-ventas-cartera")
+            .expect("regla");
+        assert_eq!(cartera.nivel, Nivel::Completo);
+        assert_eq!(nivel_mostrado(cartera), Nivel::Completo, "propuesta");
+        let cerrada = rechazar(&reglas, "fin-ventas-cartera");
+        let r = cerrada
+            .iter()
+            .find(|r| r.id == "fin-ventas-cartera")
+            .expect("regla");
+        assert_eq!(r.nivel, Nivel::Completo, "el nivel guardado no cambia");
+        assert_eq!(nivel_mostrado(r), Nivel::Nunca, "cerrada se ve como Nunca");
+        let aprobada = aprobar(&reglas, "fin-ventas-cartera");
+        let r = aprobada
+            .iter()
+            .find(|r| r.id == "fin-ventas-cartera")
+            .expect("regla");
+        assert_eq!(nivel_mostrado(r), Nivel::Completo);
+    }
+
+    #[test]
+    fn volver_a_descuento_solo_si_se_vino_de_ahi_y_la_cartera_quedo_aprobada() {
+        let aprobada = |n| {
+            con_nivel(
+                &aprobar(&reglas_propuestas(), "fin-ventas-cartera"),
+                "fin-ventas-cartera",
+                n,
+            )
+        };
+        assert!(volver_a_descuento(
+            Some("descuento"),
+            &aprobada(Nivel::Completo)
+        ));
+        assert!(volver_a_descuento(
+            Some("descuento"),
+            &aprobada(Nivel::SoloResumen)
+        ));
+        assert!(
+            !volver_a_descuento(Some("descuento"), &aprobada(Nivel::Nunca)),
+            "aprobada en Nunca no sirve"
+        );
+        assert!(
+            !volver_a_descuento(Some("descuento"), &reglas_propuestas()),
+            "sin aprobar"
+        );
+        let cerrada = rechazar(&reglas_propuestas(), "fin-ventas-cartera");
+        assert!(!volver_a_descuento(Some("descuento"), &cerrada));
+        assert!(!volver_a_descuento(None, &aprobada(Nivel::Completo)));
+        assert!(!volver_a_descuento(
+            Some("otra"),
+            &aprobada(Nivel::Completo)
+        ));
+        assert!(!volver_a_descuento(Some(""), &aprobada(Nivel::Completo)));
     }
 
     #[test]

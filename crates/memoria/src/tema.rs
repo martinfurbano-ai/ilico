@@ -1,9 +1,15 @@
 //! Tema adaptativo al fondo: con cualquier fondo, el texto, las cifras y los colores de
 //! estado siempre se leen. Logica pura (sin web), con pruebas nativas.
 //!
-//! Idea: el vidrio (una capa translucida) se compone sobre cada muestra del fondo. Se sube la
-//! opacidad del vidrio hasta que la tinta cumple su contraste contra el PEOR compuesto, y los
-//! demas colores se corrigen con `ajustar_para_contraste` (que conserva el tono).
+//! Idea, en dos capas:
+//! 1. Velo de lectura: el texto que va DIRECTO sobre el fondo (etiquetas, titulos, bajada, notas)
+//!    no tiene vidrio debajo. Un velo casi negro (modo Oscuro) o casi blanco (modo Claro) sube su
+//!    opacidad, de 0 a 0.72 en pasos de 0.02, hasta que sobre CADA muestra velada la tinta pasa 7:1,
+//!    la tinta_2 4.5:1 y la tinta_3 y el acento 5.0:1. Todo lo demas corre sobre muestras veladas.
+//! 2. Vidrio: se compone sobre cada muestra velada. Se sube su opacidad hasta que la tinta cumple
+//!    su contraste contra el PEOR compuesto, y los demas colores se corrigen con
+//!    `ajustar_para_contraste` (que conserva el tono). Si el velo llega al tope sin bastar, ese
+//!    ajuste lleva los colores hacia blanco o negro.
 
 /// Color sRGB de 8 bits por canal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +36,11 @@ pub struct Tema {
     pub vidrio: Rgb,
     pub vidrio_alfa: f32,
     pub vidrio_alfa_fuerte: f32,
+    /// Velo de lectura: color casi negro (modo Oscuro) o casi blanco (modo Claro) que se pone
+    /// sobre el fondo, con la opacidad minima para que el texto que va directo sobre el fondo
+    /// (sin vidrio) tambien se lea.
+    pub velo: Rgb,
+    pub velo_alfa: f32,
     pub acento: Rgb,
     pub acento_tinta: Rgb,
     pub cifra: Rgb,
@@ -106,6 +117,12 @@ const MIN_TEXTO: f64 = 4.5;
 /// quedar por debajo del promedio de las muestras.
 const MIN_TEXTO_PEQUENO: f64 = 5.0;
 const MIN_GRAFICO: f64 = 3.0;
+/// Velo de lectura: casi negro sobre fondos oscuros, casi blanco sobre claros. Sube de 0 en pasos
+/// de 0.02 (en centesimas) hasta el tope.
+const VELO_OSCURO: Rgb = Rgb::new(0x0b, 0x0b, 0x0a);
+const VELO_CLARO: Rgb = Rgb::new(0xfb, 0xfa, 0xf6);
+const VELO_PASO: u32 = 2;
+const VELO_TOPE: f32 = 0.72;
 /// Opacidad del vidrio: inicio por modo, paso y topes (en centesimas para evitar deriva).
 const ALFA_INICIAL_OSCURO: u32 = 30;
 const ALFA_INICIAL_CLARO: u32 = 40;
@@ -395,6 +412,7 @@ fn rango_compuestos(muestras: &[Rgb], vidrio: Rgb, alfa: f32) -> RangoLum {
 struct Base {
     tinta: Rgb,
     vidrio: Rgb,
+    velo: Rgb,
     alfa_inicial: u32,
     sombra: f32,
 }
@@ -404,21 +422,45 @@ fn base_de(modo: Modo) -> Base {
         Modo::Claro => Base {
             tinta: TINTA_OSCURA,
             vidrio: VIDRIO_CLARO,
+            velo: VELO_CLARO,
             alfa_inicial: ALFA_INICIAL_CLARO,
             sombra: SOMBRA_CLARO,
         },
         Modo::Oscuro => Base {
             tinta: TINTA_CLARA,
             vidrio: VIDRIO_OSCURO,
+            velo: VELO_OSCURO,
             alfa_inicial: ALFA_INICIAL_OSCURO,
             sombra: SOMBRA_OSCURO,
         },
     }
 }
 
-/// Implementacion de `tema_para` con el tope de alfa como parametro (las pruebas lo bajan para
-/// demostrar que el ajuste de color cubre el caso en que el vidrio solo no alcanza).
-fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
+/// Velo de lectura minimo: la opacidad (de 0 a `tope`, en pasos de 0.02) con la que el velo sobre
+/// CADA muestra hace FACTIBLE la lectura, es decir, la tinta extrema del modo (`extrema`: blanco
+/// puro en Oscuro, negro puro en Claro) llega a MIN_TINTA. No se exige que los colores base pasen:
+/// el ajuste de color de `tema_con_topes` acerca despues cada tinta y el acento a la extrema,
+/// asi que el velo es el menor posible y la malla de color sigue viva. Si ni el tope alcanza
+/// devuelve el tope.
+fn velo_minimo(muestras: &[Rgb], velo: Rgb, extrema: Rgb, tope: f32) -> f32 {
+    let tope_pct = (tope * 100.0).round().max(0.0) as u32;
+    let mut pct = 0;
+    loop {
+        let alfa = pct as f32 / 100.0;
+        let cumple = muestras
+            .iter()
+            .all(|m| contraste(extrema, mezclar(velo, *m, alfa)) >= MIN_TINTA);
+        if cumple || pct >= tope_pct {
+            return alfa;
+        }
+        pct = (pct + VELO_PASO).min(tope_pct);
+    }
+}
+
+/// Implementacion de `tema_para` con los topes de alfa como parametros (las pruebas los bajan
+/// para demostrar que el ajuste de color cubre el caso en que el vidrio o el velo solos no
+/// alcanzan).
+fn tema_con_topes(muestras: &[Rgb], tope: f32, tope_velo: f32) -> Tema {
     let bosque;
     let muestras = if muestras.is_empty() {
         bosque = MUESTRAS_BOSQUE;
@@ -437,17 +479,35 @@ fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
     let tinta_base = base.tinta;
     let tinta_2_base = mezclar(tinta_base, base.vidrio, PESO_TINTA_2);
     let tinta_3_base = mezclar(tinta_base, base.vidrio, PESO_TINTA_3);
+    // El acento sale del tono del fondo original (el velo es casi neutro y le quita croma).
+    let acento_base = acento_para(muestras, modo);
 
-    // Regla 2: subir la opacidad del vidrio hasta que la tinta y sus dos suaves se lean contra
-    // el peor compuesto de todas las muestras.
+    // Regla 0: velo de lectura. El texto que va directo sobre el fondo (etiquetas, titulos,
+    // bajada, notas) no tiene vidrio debajo, asi que el fondo mismo se oscurece (o se aclara)
+    // lo MINIMO que hace factible la lectura: la tinta extrema del modo (blanco o negro puro) debe
+    // llegar a MIN_TINTA sobre cada muestra. Despues el ajuste de color acerca tintas y acento a
+    // esa extrema (conservando el tono), asi que el velo no se sube por los colores base.
+    let extrema = match modo {
+        Modo::Claro => Rgb::new(0, 0, 0),
+        Modo::Oscuro => Rgb::new(255, 255, 255),
+    };
+    let velo_alfa = velo_minimo(muestras, base.velo, extrema, tope_velo);
+    let veladas: Vec<Rgb> = muestras
+        .iter()
+        .map(|m| mezclar(base.velo, *m, velo_alfa))
+        .collect();
+    let muestras = &veladas[..];
+
+    // Regla 2: subir la opacidad del vidrio hasta que sea FACTIBLE leer sobre el peor compuesto
+    // de todas las muestras: la tinta extrema llega a MIN_TINTA. Igual que con el velo, no se
+    // exige que los colores base pasen (el ajuste de color los acerca a la extrema despues); si
+    // no, el vidrio se volveria casi opaco para compensar un velo minimo.
     let tope_pct = (tope * 100.0).round().max(0.0) as u32;
     let mut pct = base.alfa_inicial.min(tope_pct);
     let alfa = loop {
         let alfa = pct as f32 / 100.0;
         let rango = rango_compuestos(muestras, base.vidrio, alfa);
-        let cumple = peor_contraste(tinta_base, rango) >= MIN_TINTA
-            && peor_contraste(tinta_2_base, rango) >= MIN_TEXTO
-            && peor_contraste(tinta_3_base, rango) >= MIN_TEXTO_PEQUENO;
+        let cumple = peor_contraste(extrema, rango) >= MIN_TINTA;
         if cumple || pct >= tope_pct {
             break alfa;
         }
@@ -463,15 +523,37 @@ fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
         alfa_fuerte,
     ));
     let corregir = |c: Rgb, minimo: f64| ajustar_rango(c, rango, minimo);
+    // El texto de la pagina va sobre el vidrio o directo sobre el fondo velado: se lee en ambos.
+    let rango_texto = rango.unir(rango_compuestos(muestras, base.vidrio, 0.0));
+    // Si el fondo velado y el vidrio juntos no dejan salida (el velo llego al tope), manda el
+    // vidrio, como antes del velo: el ajuste llega a blanco o negro contra los compuestos.
+    let corregir_texto = |c: Rgb, minimo: f64| {
+        let ajustado = ajustar_rango(c, rango_texto, minimo);
+        if peor_contraste(ajustado, rango_texto) >= minimo {
+            ajustado
+        } else {
+            ajustar_rango(c, rango, minimo)
+        }
+    };
 
     // Regla 3 (y 2 si el tope no alcanzo): tintas.
-    let tinta = corregir(tinta_base, MIN_TINTA);
-    let tinta_2 = corregir(tinta_2_base, MIN_TEXTO);
-    let tinta_3 = corregir(tinta_3_base, MIN_TEXTO_PEQUENO);
+    // Jerarquia: tinta_3 exige mas contraste que tinta_2 (5.0 contra 4.5), asi que sobre un fondo
+    // exigente su correccion puede quedar mas fuerte que la de tinta_2. Cada escalon nunca es mas
+    // suave que el de abajo: tinta >= tinta_2 >= tinta_3 en contraste contra el vidrio.
+    let mas_fuerte = |a: Rgb, b: Rgb| {
+        if contraste(b, base.vidrio) > contraste(a, base.vidrio) {
+            b
+        } else {
+            a
+        }
+    };
+    let tinta_3 = corregir_texto(tinta_3_base, MIN_TEXTO_PEQUENO);
+    let tinta_2 = mas_fuerte(corregir_texto(tinta_2_base, MIN_TEXTO), tinta_3);
+    let tinta = mas_fuerte(corregir_texto(tinta_base, MIN_TINTA), tinta_2);
 
     // Regla 4: acento, y la tinta que va encima de el.
     // El acento tambien colorea etiquetas de 12 px: se exige el minimo de texto pequeno.
-    let acento = corregir(acento_para(muestras, modo), MIN_TEXTO_PEQUENO);
+    let acento = corregir_texto(acento_base, MIN_TEXTO_PEQUENO);
     let sobre_acento = if contraste(TINTA_OSCURA, acento) >= contraste(TINTA_CLARA, acento) {
         TINTA_OSCURA
     } else {
@@ -495,6 +577,8 @@ fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
         vidrio: base.vidrio,
         vidrio_alfa: alfa,
         vidrio_alfa_fuerte: alfa_fuerte,
+        velo: base.velo,
+        velo_alfa,
         acento,
         acento_tinta,
         cifra,
@@ -509,7 +593,7 @@ fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
 /// Calcula el tema que se lee sobre un fondo descrito por sus muestras de color. Muestras
 /// vacias dan el tema por defecto (fondo Bosque).
 pub fn tema_para(muestras: &[Rgb]) -> Tema {
-    tema_con_tope(muestras, ALFA_TOPE)
+    tema_con_topes(muestras, ALFA_TOPE, VELO_TOPE)
 }
 
 /// Pares (nombre, valor) para `style.setProperty` en :root.
@@ -530,6 +614,8 @@ pub fn variables_css(t: &Tema) -> Vec<(String, String)> {
             "--vidrio-alfa-fuerte",
             format!("{:.2}", t.vidrio_alfa_fuerte),
         ),
+        par("--velo-fondo", t.velo.tripleta()),
+        par("--velo-alfa", format!("{:.2}", t.velo_alfa)),
         par("--acento", t.acento.hex()),
         par("--acento-rgb", t.acento.tripleta()),
         par("--acento-tinta", t.acento_tinta.hex()),
@@ -637,14 +723,14 @@ pub fn fondos_predefinidos() -> Vec<Fondo> {
         fondo(
             "atardecer",
             "Atardecer",
-            [("#e8743f", 18, 8), ("#a8336b", 92, 92), ("#5b2a86", 92, 10)],
+            [("#c24c17", 18, 8), ("#bf3a78", 92, 92), ("#6a3aa8", 92, 10)],
             ("#33162f", "#1a0c24"),
         ),
         fondo(
             "oceano",
             "Océano",
             [
-                ("#0f8f9a", 100, 0),
+                ("#0d7d87", 100, 0),
                 ("#0b3d7a", 0, 100),
                 ("#1a56a3", 25, 20),
             ],
@@ -654,8 +740,8 @@ pub fn fondos_predefinidos() -> Vec<Fondo> {
             "aurora",
             "Aurora",
             [
-                ("#169a73", 8, 100),
-                ("#1f8f9e", 50, 0),
+                ("#128161", 8, 100),
+                ("#1b7d8a", 50, 0),
                 ("#6a4cae", 100, 40),
             ],
             ("#0a0f1f", "#060814"),
@@ -674,11 +760,11 @@ pub fn fondos_predefinidos() -> Vec<Fondo> {
             "grafito",
             "Grafito",
             [
-                ("#9a9a98", 20, 0),
-                ("#5c5c5a", 100, 100),
-                ("#838381", 80, 20),
+                ("#6c6c6a", 20, 0),
+                ("#3e3e3c", 100, 100),
+                ("#585856", 80, 20),
             ],
-            ("#8a8a88", "#6f6f6d"),
+            ("#4a4a48", "#353533"),
         ),
         fondo(
             "cielo",
@@ -891,8 +977,8 @@ mod tests {
                 ));
             }
         };
-        for m in muestras {
-            let comp = mezclar(t.vidrio, *m, t.vidrio_alfa);
+        for m in veladas(t, muestras) {
+            let comp = mezclar(t.vidrio, m, t.vidrio_alfa);
             req("tinta", t.tinta, comp, 7.0);
             req("tinta_2", t.tinta_2, comp, 4.5);
             req("tinta_3", t.tinta_3, comp, 4.5);
@@ -909,6 +995,50 @@ mod tests {
         v
     }
 
+    /// Las muestras tal como se ven con el velo de lectura puesto encima.
+    fn veladas(t: &Tema, muestras: &[Rgb]) -> Vec<Rgb> {
+        muestras
+            .iter()
+            .map(|m| mezclar(t.velo, *m, t.velo_alfa))
+            .collect()
+    }
+
+    /// Reglas del texto que va DIRECTO sobre el fondo (sin vidrio), sobre cada muestra velada.
+    fn violaciones_sobre_fondo(t: &Tema, muestras: &[Rgb]) -> Vec<String> {
+        let mut v = Vec::new();
+        for m in veladas(t, muestras) {
+            for (nombre, fg, min) in [
+                ("tinta", t.tinta, 7.0),
+                ("tinta_2", t.tinta_2, 4.5),
+                ("tinta_3", t.tinta_3, MIN_TEXTO_PEQUENO),
+                ("acento", t.acento, MIN_TEXTO_PEQUENO),
+            ] {
+                let c = contraste(fg, m);
+                if c < min {
+                    v.push(format!(
+                        "{nombre} {} sobre fondo {} = {c:.3} < {min}",
+                        fg.hex(),
+                        m.hex()
+                    ));
+                }
+            }
+        }
+        v
+    }
+
+    /// Independiente del algoritmo: el velo de opacidad `pct` (centesimas) es FACTIBLE si la tinta
+    /// extrema del modo (blanco puro en Oscuro, negro puro en Claro) llega a MIN_TINTA sobre cada
+    /// muestra velada.
+    fn factible(modo: Modo, muestras: &[Rgb], velo: Rgb, pct: u32) -> bool {
+        let extrema = match modo {
+            Modo::Oscuro => BLANCO,
+            Modo::Claro => NEGRO,
+        };
+        muestras
+            .iter()
+            .all(|m| contraste(extrema, mezclar(velo, *m, pct as f32 / 100.0)) >= MIN_TINTA)
+    }
+
     fn fondos_sinteticos() -> Vec<(&'static str, Vec<Rgb>)> {
         let ruido: Vec<Rgb> = (0..30)
             .map(|i| {
@@ -923,6 +1053,8 @@ mod tests {
             ("negro", vec![NEGRO]),
             ("blanco", vec![BLANCO]),
             ("gris 50", vec![hex("#808080")]),
+            ("gris medio", vec![hex("#8a8a88")]),
+            ("naranja", vec![hex("#e8743f")]),
             ("amarillo", vec![hex("#ffd400")]),
             ("azul", vec![hex("#0a1a5c")]),
             ("rojo", vec![hex("#c0392b")]),
@@ -1018,19 +1150,18 @@ mod tests {
             if t.vidrio_alfa <= inicial + 1e-6 {
                 continue;
             }
+            // Con la tinta extrema del modo (blanco o negro puro: es lo que mide la factibilidad)
+            // y sobre las muestras veladas.
             let menor = t.vidrio_alfa - 0.02;
-            let peor = muestras
+            let extrema = match t.modo {
+                Modo::Oscuro => BLANCO,
+                Modo::Claro => NEGRO,
+            };
+            let peor = veladas(&t, &muestras)
                 .iter()
-                .map(|m| contraste(t.tinta, mezclar(t.vidrio, *m, menor)))
+                .map(|m| contraste(extrema, mezclar(t.vidrio, *m, menor)))
                 .fold(f64::MAX, f64::min);
-            let peor2 = muestras
-                .iter()
-                .map(|m| contraste(t.tinta_3, mezclar(t.vidrio, *m, menor)))
-                .fold(f64::MAX, f64::min);
-            assert!(
-                peor < 7.0 || peor2 < MIN_TEXTO_PEQUENO,
-                "{nombre}: el alfa {menor} ya cumplia"
-            );
+            assert!(peor < MIN_TINTA, "{nombre}: el alfa {menor} ya cumplia");
         }
     }
 
@@ -1070,7 +1201,7 @@ mod tests {
         for (nombre, muestras) in fondos_sinteticos() {
             let t = tema_para(&muestras);
             assert!(t.cifra == t.tinta || t.cifra == t.acento, "{nombre}");
-            let peor = muestras
+            let peor = veladas(&t, &muestras)
                 .iter()
                 .map(|m| contraste(t.acento, mezclar(t.vidrio, *m, t.vidrio_alfa)))
                 .fold(f64::MAX, f64::min);
@@ -1100,7 +1231,8 @@ mod tests {
         // Con un tope de alfa insuficiente las reglas se cumplen igual por ajuste de color.
         // (Un tope mas bajo en la foto ruidosa seria imposible incluso con blanco puro.)
         for (nombre, muestras) in fondos_sinteticos() {
-            let t = tema_con_tope(&muestras, 0.80);
+            // Sin velo (tope 0): aqui se prueba solo el vidrio mas el ajuste de color.
+            let t = tema_con_topes(&muestras, 0.80, 0.0);
             assert!(
                 t.vidrio_alfa <= 0.80 + 1e-6,
                 "{nombre}: alfa {}",
@@ -1109,11 +1241,12 @@ mod tests {
             let v = violaciones(&t, &muestras);
             assert!(v.is_empty(), "{nombre} tope 0.80: {v:#?}");
         }
-        // Gris medio con tope 0.45: el alfa llega al tope y la tinta suave se corrige por ajuste.
+        // Gris medio con tope 0.45 y sin velo: el vidrio llega al minimo factible (0.36, la tinta
+        // extrema llega a 7) y la tinta suave se corrige por ajuste.
         let gris = [hex("#808080")];
-        let t = tema_con_tope(&gris, 0.45);
+        let t = tema_con_topes(&gris, 0.45, 0.0);
         assert!(
-            (t.vidrio_alfa - 0.45).abs() < 1e-6,
+            (t.vidrio_alfa - 0.36).abs() < 1e-6,
             "alfa {}",
             t.vidrio_alfa
         );
@@ -1121,9 +1254,11 @@ mod tests {
         assert!(v.is_empty(), "gris tope 0.45: {v:#?}");
         let sin_ajustar = mezclar(TINTA_CLARA, VIDRIO_OSCURO, PESO_TINTA_3);
         assert_ne!(t.tinta_3, sin_ajustar, "tinta_3 debio corregirse");
-        // Con un tope imposible (0.30) el ajuste llega al maximo posible: blanco puro.
-        let imposible = tema_con_tope(&gris, 0.30);
-        assert_eq!(imposible.tinta, BLANCO);
+        // Con un tope por debajo de lo factible (0.34) el alfa se queda en el tope y el ajuste
+        // llega al maximo posible: blanco puro.
+        let corto = tema_con_topes(&gris, 0.34, 0.0);
+        assert!((corto.vidrio_alfa - 0.34).abs() < 1e-6);
+        assert_eq!(corto.tinta, BLANCO);
     }
 
     #[test]
@@ -1151,6 +1286,235 @@ mod tests {
             let t = tema_para(&muestras);
             let v = violaciones(&t, &muestras);
             assert!(v.is_empty(), "caso {caso} {muestras:?}: {v:#?}");
+            let v = violaciones_sobre_fondo(&t, &muestras);
+            assert!(v.is_empty(), "caso {caso} sobre fondo {muestras:?}: {v:#?}");
+        }
+    }
+
+    /// Todos los casos de lectura: fondos predefinidos y sinteticos (incluye gris medio puro,
+    /// naranja y la mezcla alternada de claros y oscuros).
+    fn casos_de_lectura() -> Vec<(String, Vec<Rgb>)> {
+        let mut casos: Vec<(String, Vec<Rgb>)> = fondos_predefinidos()
+            .into_iter()
+            .map(|f| (f.id, f.muestras))
+            .collect();
+        casos.extend(
+            fondos_sinteticos()
+                .into_iter()
+                .map(|(n, m)| (n.to_string(), m)),
+        );
+        casos
+    }
+
+    #[test]
+    fn el_texto_sobre_el_fondo_desnudo_se_lee_en_todos_los_fondos() {
+        for (nombre, muestras) in casos_de_lectura() {
+            let t = tema_para(&muestras);
+            let v = violaciones_sobre_fondo(&t, &muestras);
+            assert!(v.is_empty(), "{nombre} (velo {}): {v:#?}", t.velo_alfa);
+        }
+    }
+
+    #[test]
+    fn velo_alfa_en_pasos_de_dos_centesimas_y_con_tope() {
+        for (nombre, muestras) in casos_de_lectura() {
+            let t = tema_para(&muestras);
+            let pct = (t.velo_alfa * 100.0).round() as i32;
+            assert_eq!(pct % 2, 0, "{nombre}: velo {} fuera de paso", t.velo_alfa);
+            assert!(t.velo_alfa >= 0.0 && t.velo_alfa <= 0.72 + 1e-6, "{nombre}");
+        }
+    }
+
+    #[test]
+    fn velo_es_casi_negro_en_oscuro_y_casi_blanco_en_claro() {
+        for (nombre, muestras) in casos_de_lectura() {
+            let t = tema_para(&muestras);
+            match t.modo {
+                Modo::Oscuro => assert!(luminancia(t.velo) < 0.01, "{nombre}"),
+                Modo::Claro => assert!(luminancia(t.velo) > 0.9, "{nombre}"),
+            }
+        }
+    }
+
+    #[test]
+    fn velo_es_el_minimo_que_hace_factible_la_tinta_extrema() {
+        for (nombre, muestras) in casos_de_lectura() {
+            let t = tema_para(&muestras);
+            let pct = (t.velo_alfa * 100.0).round() as u32;
+            if pct < 72 {
+                // No llego al tope: ese alfa hace factible la tinta extrema (7 sobre cada muestra).
+                assert!(
+                    factible(t.modo, &muestras, t.velo, pct),
+                    "{nombre}: el velo {} no es factible",
+                    t.velo_alfa
+                );
+            }
+            if pct > 0 {
+                assert!(
+                    !factible(t.modo, &muestras, t.velo, pct - 2),
+                    "{nombre}: con un paso menos ({}) ya era factible",
+                    t.velo_alfa - 0.02
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cada_preset_tiene_un_velo_de_030_o_menos() {
+        for f in fondos_predefinidos() {
+            let t = tema_para(&f.muestras);
+            assert!(
+                t.velo_alfa <= 0.30 + 1e-6,
+                "{}: velo {} apaga la malla",
+                f.id,
+                t.velo_alfa
+            );
+        }
+    }
+
+    #[test]
+    fn presets_claros_con_tinta_oscura_factible_no_llevan_velo() {
+        for f in fondos_predefinidos() {
+            let t = tema_para(&f.muestras);
+            if t.modo == Modo::Claro && factible(t.modo, &f.muestras, t.velo, 0) {
+                assert_eq!(t.velo_alfa, 0.0, "{}", f.id);
+            }
+        }
+        for id in ["niebla", "arena", "cielo"] {
+            assert_eq!(tema_de(id).velo_alfa, 0.0, "{id}");
+        }
+    }
+
+    #[test]
+    fn las_tintas_se_corrigen_hacia_la_extrema_conservando_el_tono() {
+        for f in fondos_predefinidos() {
+            let t = tema_para(&f.muestras);
+            let base = base_de(t.modo);
+            let base_acento = acento_para(&f.muestras, t.modo);
+            assert!(
+                dif_tono(t.acento, base_acento) <= 8.0,
+                "{}: acento cambio de tono",
+                f.id
+            );
+            for (nombre, ajustado, original) in [
+                ("tinta", t.tinta, base.tinta),
+                (
+                    "tinta_2",
+                    t.tinta_2,
+                    mezclar(base.tinta, base.vidrio, PESO_TINTA_2),
+                ),
+                (
+                    "tinta_3",
+                    t.tinta_3,
+                    mezclar(base.tinta, base.vidrio, PESO_TINTA_3),
+                ),
+            ] {
+                // Hacia la extrema: nunca mas cerca del fondo que el color base.
+                let (lum_a, lum_o) = (luminancia(ajustado), luminancia(original));
+                match t.modo {
+                    Modo::Oscuro => assert!(lum_a >= lum_o - 1e-9, "{} {nombre}", f.id),
+                    Modo::Claro => assert!(lum_a <= lum_o + 1e-9, "{} {nombre}", f.id),
+                }
+            }
+        }
+    }
+
+    fn principal(f: &Fondo) -> Rgb {
+        let m = f.malla.as_ref().expect("malla");
+        let croma = |c: Rgb| i32::from(c.r.max(c.g).max(c.b)) - i32::from(c.r.min(c.g).min(c.b));
+        m.manchas
+            .iter()
+            .map(|(c, _, _)| *c)
+            .max_by_key(|c| croma(*c))
+            .expect("manchas")
+    }
+
+    fn preset(id: &str) -> Fondo {
+        fondos_predefinidos()
+            .into_iter()
+            .find(|f| f.id == id)
+            .expect(id)
+    }
+
+    #[test]
+    fn atardecer_conserva_croma_naranja_magenta_y_violeta() {
+        let f = preset("atardecer");
+        let (h, s, _) = a_hsl(principal(&f));
+        assert!(s >= 0.55, "mancha principal apagada (saturacion {s:.2})");
+        assert!(
+            (10.0..=35.0).contains(&h),
+            "la principal ya no es naranja ({h:.0})"
+        );
+        let manchas = f.malla.as_ref().expect("malla").manchas;
+        let (hm, sm, _) = a_hsl(manchas[1].0);
+        let (hv, sv, _) = a_hsl(manchas[2].0);
+        assert!(
+            (310.0..=345.0).contains(&hm) && sm >= 0.45,
+            "magenta {hm:.0} {sm:.2}"
+        );
+        assert!(
+            (260.0..=290.0).contains(&hv) && sv >= 0.45,
+            "violeta {hv:.0} {sv:.2}"
+        );
+    }
+
+    #[test]
+    fn cielo_conserva_el_tono_azul_en_su_mancha_principal() {
+        let (h, s, _) = a_hsl(principal(&preset("cielo")));
+        assert!((190.0..=220.0).contains(&h), "tono {h:.0}");
+        assert!(s >= 0.5, "saturacion {s:.2}");
+    }
+
+    #[test]
+    fn grafito_sigue_siendo_gris_oscuro_y_los_presets_con_color_conservan_croma() {
+        let g = preset("grafito");
+        assert_eq!(tema_para(&g.muestras).modo, Modo::Oscuro);
+        for (c, _, _) in g.malla.as_ref().expect("malla").manchas {
+            let (_, s, _) = a_hsl(c);
+            assert!(s <= 0.10, "grafito debe ser neutro ({})", c.hex());
+        }
+        for id in ["oceano", "aurora"] {
+            let (_, s, _) = a_hsl(principal(&preset(id)));
+            assert!(s >= 0.55, "{id}: mancha principal apagada ({s:.2})");
+        }
+    }
+
+    #[test]
+    fn velo_es_cero_donde_ya_se_cumple_sin_velo() {
+        // Sin muestras con luz propia no hace falta velo.
+        assert_eq!(tema_para(&[NEGRO]).velo_alfa, 0.0);
+        assert_eq!(tema_para(&[BLANCO]).velo_alfa, 0.0);
+        assert_eq!(tema_para(&[hex("#fffaf0")]).velo_alfa, 0.0);
+        // Azul marino profundo: la tinta crema ya se lee sin tocar el fondo.
+        assert_eq!(tema_para(&[hex("#0a1a5c")]).velo_alfa, 0.0);
+    }
+
+    #[test]
+    fn velo_no_es_mayor_en_un_fondo_mas_oscuro_del_mismo_tono() {
+        let gris_claro = tema_para(&[hex("#8a8a88")]);
+        let gris_oscuro = tema_para(&[hex("#3a3a38")]);
+        assert!(gris_oscuro.velo_alfa <= gris_claro.velo_alfa);
+    }
+
+    #[test]
+    fn velo_con_tope_cero_no_oculta_nada_y_el_ajuste_de_color_cubre() {
+        for (nombre, muestras) in casos_de_lectura() {
+            let t = tema_con_topes(&muestras, ALFA_TOPE, 0.0);
+            assert_eq!(t.velo_alfa, 0.0, "{nombre}");
+            let v = violaciones(&t, &muestras);
+            assert!(v.is_empty(), "{nombre}: {v:#?}");
+        }
+    }
+
+    #[test]
+    fn las_muestras_de_los_predefinidos_incluyen_los_extremos_de_la_malla() {
+        for f in fondos_predefinidos() {
+            let m = f.malla.expect("malla");
+            for (color, _, _) in m.manchas {
+                assert!(f.muestras.contains(&color), "{}: falta mancha", f.id);
+            }
+            assert!(f.muestras.contains(&m.base.0), "{}: falta base 1", f.id);
+            assert!(f.muestras.contains(&m.base.1), "{}: falta base 2", f.id);
         }
     }
 
@@ -1187,6 +1551,8 @@ mod tests {
                 "--vidrio-rgb",
                 "--vidrio-alfa",
                 "--vidrio-alfa-fuerte",
+                "--velo-fondo",
+                "--velo-alfa",
                 "--acento",
                 "--acento-rgb",
                 "--acento-tinta",
@@ -1235,6 +1601,8 @@ mod tests {
             valor("--vidrio-alfa-fuerte"),
             Some(format!("{:.2}", t.vidrio_alfa_fuerte))
         );
+        assert_eq!(valor("--velo-fondo"), Some(t.velo.tripleta()));
+        assert_eq!(valor("--velo-alfa"), Some(format!("{:.2}", t.velo_alfa)));
         assert_eq!(valor("--sombra-alfa"), Some("0.45".to_string()));
         assert_eq!(valor("color-scheme"), Some("dark".to_string()));
         let claro = variables_css(&tema_para(&[BLANCO]));

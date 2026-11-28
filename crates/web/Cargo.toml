@@ -13,4 +13,5 @@ console_error_panic_hook.workspace = true
 wasm-bindgen.workspace = true
 web-sys.workspace = true
 js-sys.workspace = true
+serde_json = "1"
 wasm-bindgen-futures.workspace = true

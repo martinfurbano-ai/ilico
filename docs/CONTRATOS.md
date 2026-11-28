@@ -112,8 +112,27 @@ Imagen subida: FileReader a data URL, se dibuja reducida a 48x48 en un canvas fu
 
 ## Cambios A13 (la cartera de Finanzas depende de las reglas de permisos)
 - Firmas nuevas: hallazgos_primer_dia, preparar_visita, preguntar, bandeja y clientes_enfriandose reciben `reglas: &[ReglaCompartir]` (último parámetro). En clientes_enfriandose la regla no cambia nada hoy (sus textos no usan cartera, una prueba lo vigila).
-- preguntar sobre el estado de un cliente ganado (ej. Café Altura) omite "con una oportunidad de $X" si la cartera no es Completo: en el corpus su valor de pipeline (18.400.000) es igual a su deuda total.
+- preguntar sobre el estado de un cliente (ej. Café Altura) muestra siempre "con una oportunidad de $X": el valor de pipeline no es cartera (el de Café Altura es 12.600.000, distinto de su deuda de 18.400.000), así que no depende del permiso.
+- Los porcentajes de los textos del motor se escriben con `memoria::formato::pct_texto` ("8\u{a0}%", espacio duro U+00A0); las pantallas usan la misma función (web la re-exporta desde enfriandose.rs).
+- `permisos::nivel_para` ignora las reglas cuyo dato normalizado queda vacío.
 - El motor lee `nivel_para(reglas, Finanzas, Ventas, "cartera")` (sin regla aprobada es Nunca). Completo: como siempre. SoloResumen: solo el total vencido (sin facturas, días ni otros montos). Nunca: sin facturas, montos, días ni cita "Hoja de cartera".
 - Con Nunca: preguntar de deuda o cartera devuelve sabe=true, cuerpo "Finanzas todavía no comparte la cartera con Ventas. Pídele el sí a Martín en Permisos.", sin items ni fuentes, derivar_a=Some("Reishi"). bandeja omite acc-recordatorio-* y deja acc-pedido-martin-* sin factura ni días. hallazgos_primer_dia deja h-descuento-* con ese mismo texto y sin acción. preparar_visita quita las líneas de factura y de cobro.
 - permisos::nivel_para: solo cuentan las reglas Aprobadas (una propuesta o rechazada ya no tapa a una aprobada); si varias coinciden gana la más restrictiva.
 - Web: Inicio, Visita y Primer día leen `estado.reglas` dentro de Memo; Pregúntale la lee al responder. primer_dia.rs ya no filtra por texto de ubicación.
+
+## A15: sesión guardada, rutas y 404 (crates/web/src/estado.rs y main.rs)
+- Persistencia: `EstadoApp` guarda en localStorage, clave `ilico.sesion.v1`, un JSON propio (`serde_json`, sin derives en memoria): `{"v":1,"respuestas":[{"pregunta":1,"texto":"..."}],"fuentes":["Gmail"],"reglas":[{"id":"...","nivel":"Completo","estado":"Aprobada"}]}`. De las reglas solo se guardan id, nivel y estado; al restaurar se montan sobre `reglas_propuestas()` (ids o valores desconocidos se ignoran, el texto lo sigue poniendo memoria). JSON roto, estructura mala u otra versión: se ignora y la sesión arranca limpia.
+- No se guardan `acciones_aprobadas` ni `acciones_descartadas` (empiezan vacías en cada visita). Con la sesión inicial no se guarda nada y se borra la clave.
+- `/entrevista` sigue empezando una entrevista limpia en cada visita (vacía respuestas y fuentes al montarse). Recargar en medio de la entrevista pierde lo respondido; recargar en cualquier otra pantalla lo conserva.
+- API pública de estado.rs: `Sesion { respuestas, fuentes, reglas }`, `Sesion::inicial()`, `serializar(&Sesion) -> String`, `deserializar(&str, &[ReglaCompartir]) -> Option<Sesion>`, `texto_a_guardar(&Sesion) -> Option<String>`, `EstadoApp::sesion()`, `EstadoApp::activar_persistencia()` (la llama App una vez).
+- `EstadoApp::reiniciar_sesion(&self)`: deja respuestas y fuentes vacías, las seis reglas en Propuesta con su nivel inicial, acciones aprobadas y descartadas vacías, y borra la clave de localStorage. Para "Volver a empezar" de /permisos: si solo se quiere reiniciar las reglas, el `estado.reglas.set(reglas_propuestas())` actual ya se guarda y se restaura bien sin llamar a nada; `reiniciar_sesion` borra además la entrevista y las acciones.
+- Router (main.rs): `GestorRuta` pone el título de pestaña "<Página> · Mycelium" por ruta (un `Title` propio de la página, como el de visita con el nombre del cliente, gana por montarse después) y, al cambiar el pathname (no en la primera carga ni al cambiar solo `?q=`), mueve el foco al primer h1 con tabindex -1 y sin aro. Ruta inexistente: `NoEncontrada` (título "Esta página no existe", botón a /inicio y a /).
+- index.html trae un indicador de carga (#cargando) que main.rs quita al montar, y un noscript. Dependencia nueva: `serde_json = "1"` en crates/web/Cargo.toml (ya estaba en Cargo.lock).
+- CSS nuevo al final de main.css bajo "/* A15 */": h1 con foco, .solo-telefono, .resumen-compacto y .cifras-frios, .cargando y .sin-js.
+
+
+## Tema: velo de lectura (A16, A17)
+
+- `Tema` trae `velo` (color) y `velo_alfa`. `variables_css` agrega `--velo-fondo` y `--velo-alfa`; la capa `.capa-velo` los pinta sobre la malla o la imagen.
+- Criterio: el velo es el mínimo alfa con el que la tinta extrema del modo (blanco en Oscuro, negro en Claro) llega a 7:1 sobre cada muestra velada. Después tinta, tinta_2 (4.5), tinta_3 (5.0) y acento (5.0) se corrigen hacia esa extrema conservando el tono.
+- Presets: velo de 0.24 o menos; Bosque, Niebla, Arena y Cielo sin velo.

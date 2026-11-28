@@ -69,12 +69,55 @@ fn enfocar_sin_saltar(el: &web_sys::HtmlElement) {
     }
 }
 
-/// Lleva la tarjeta al centro de la pantalla para que la fila de botones no quede bajo la barra.
+/// Barra superior fija (el margen de desplazamiento de la tarjeta, 96 px, la deja libre).
+const MARGEN_SUPERIOR_PX: f64 = 90.0;
+/// Barra inferior flotante del teléfono más la zona segura.
+const MARGEN_INFERIOR_PX: f64 = 88.0;
+
+/// Dónde se alinea la tarjeta de la pregunta al llegar a la pantalla.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Alineacion {
+    /// Cabe entera: al centro.
+    Centro,
+    /// No cabe: se alinea por arriba para que se lea el título y no se corte lo primero.
+    Arriba,
+}
+
+/// Centra la tarjeta si cabe entre las barras; si no cabe, la alinea por arriba.
+pub(super) fn alineacion_de_tarjeta(alto_tarjeta: f64, alto_ventana: f64) -> Alineacion {
+    let libre = alto_ventana - MARGEN_SUPERIOR_PX - MARGEN_INFERIOR_PX;
+    if alto_tarjeta > libre {
+        Alineacion::Arriba
+    } else {
+        Alineacion::Centro
+    }
+}
+
+/// Lleva la tarjeta a la vista: al centro si cabe, por arriba si no (así la fila de botones
+/// no queda bajo la barra y el título no queda cortado).
 fn centrar_en_pantalla(el: &web_sys::Element) {
+    let alto_tarjeta = el.get_bounding_client_rect().height();
+    let alto_ventana = web_sys::window()
+        .and_then(|w| w.inner_height().ok())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(f64::INFINITY);
+    let bloque = match alineacion_de_tarjeta(alto_tarjeta, alto_ventana) {
+        Alineacion::Centro => ScrollLogicalPosition::Center,
+        Alineacion::Arriba => ScrollLogicalPosition::Start,
+    };
     let opciones = ScrollIntoViewOptions::new();
     opciones.set_behavior(comportamiento_scroll(movimiento_reducido()));
-    opciones.set_block(ScrollLogicalPosition::Center);
+    opciones.set_block(bloque);
     el.scroll_into_view_with_scroll_into_view_options(&opciones);
+}
+
+/// Por qué Continuar o Terminar está apagado. `None` cuando ya se puede avanzar.
+pub(super) fn ayuda_para_continuar(puede: bool, es_ultima: bool) -> Option<&'static str> {
+    match (puede, es_ultima) {
+        (true, _) => None,
+        (false, true) => Some("Elige al menos una opción o escribe la tuya para terminar."),
+        (false, false) => Some("Elige al menos una opción o escribe la tuya para continuar."),
+    }
 }
 
 /// Baja la inicial salvo en siglas ("CRM") para insertar un texto dentro de una frase.
@@ -1045,6 +1088,7 @@ fn tarjeta_pregunta(
                         type="submit"
                         class="boton boton-primario"
                         disabled=move || !puede()
+                        aria-describedby=move || (!puede()).then_some("ayuda-continuar")
                     >
                         {if es_ultima { "Terminar" } else { "Continuar" }}
                     </button>
@@ -1059,6 +1103,10 @@ fn tarjeta_pregunta(
                             }
                         })}
                 </div>
+                {move || {
+                    ayuda_para_continuar(puede(), es_ultima)
+                        .map(|t| view! { <p class="texto-3" id="ayuda-continuar">{t}</p> })
+                }}
             </form>
         </Tarjeta>
     }
@@ -1365,5 +1413,36 @@ pub fn Entrevista() -> impl IntoView {
                 {columna_mapa(estado, historial)}
             </div>
         </AppShell>
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a15 {
+    use super::*;
+
+    #[test]
+    fn la_tarjeta_que_cabe_se_centra_y_la_que_no_cabe_va_por_arriba() {
+        // Teléfono de 844 px: quedan 844 - 90 - 88 = 666 px libres entre las barras.
+        assert_eq!(alineacion_de_tarjeta(500.0, 844.0), Alineacion::Centro);
+        assert_eq!(alineacion_de_tarjeta(666.0, 844.0), Alineacion::Centro);
+        assert_eq!(alineacion_de_tarjeta(667.0, 844.0), Alineacion::Arriba);
+        // Pantalla muy baja: nada cabe.
+        assert_eq!(alineacion_de_tarjeta(300.0, 200.0), Alineacion::Arriba);
+        // Sin dato de la ventana (infinito) siempre se centra.
+        assert_eq!(
+            alineacion_de_tarjeta(5000.0, f64::INFINITY),
+            Alineacion::Centro
+        );
+    }
+
+    #[test]
+    fn el_boton_apagado_dice_por_que() {
+        assert_eq!(ayuda_para_continuar(true, false), None);
+        assert_eq!(ayuda_para_continuar(true, true), None);
+        let seguir = ayuda_para_continuar(false, false).expect("hay ayuda");
+        let cierre = ayuda_para_continuar(false, true).expect("hay ayuda");
+        assert!(seguir.contains("Elige al menos una opción") && seguir.ends_with("continuar."));
+        assert!(cierre.contains("Elige al menos una opción") && cierre.ends_with("terminar."));
+        assert!(!seguir.contains('\u{2014}') && !cierre.contains('\u{2014}'));
     }
 }
