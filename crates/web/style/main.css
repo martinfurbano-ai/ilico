@@ -125,7 +125,7 @@ button { font: inherit; color: inherit; }
 .marca { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radio-sm); background: var(--relleno); margin-bottom: 12px; font-weight: 500; }
 .marca-punto { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--serie-1), var(--serie-2), var(--serie-3), var(--serie-1)); box-shadow: 0 0 0 3px var(--acento-suave); }
 .nav-titulo { margin: 16px 12px 6px; }
-.nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--radio-sm); color: var(--tinta-2); transition: background 180ms var(--ease), color 180ms var(--ease); }
+.nav-item { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 12px; border-radius: var(--radio-sm); color: var(--tinta-2); transition: background 180ms var(--ease), color 180ms var(--ease); }
 .nav-item:hover { background: var(--relleno); color: var(--tinta); }
 .nav-item.activo, .nav-item[aria-current="page"] { background: var(--relleno-2); color: var(--tinta); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12); }
 .nav-icono { width: 18px; height: 18px; flex: none; opacity: 0.9; }
@@ -153,7 +153,7 @@ button { font: inherit; color: inherit; }
 .fila-sub { color: var(--tinta-3); font-size: 13px; }
 
 /* Botones */
-.boton { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 18px; border-radius: 999px; border: 1px solid transparent; cursor: pointer; font-weight: 500; font-size: 14px; transition: background 180ms var(--ease), border-color 180ms var(--ease), transform 160ms var(--resorte), box-shadow 180ms var(--ease); white-space: nowrap; }
+.boton { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid transparent; cursor: pointer; font-weight: 500; font-size: 14px; transition: background 180ms var(--ease), border-color 180ms var(--ease), transform 160ms var(--resorte), box-shadow 180ms var(--ease); white-space: nowrap; }
 .boton:active { transform: scale(0.97); }
 .boton-primario { background: var(--acento); color: var(--acento-tinta); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 8px 20px -10px rgb(var(--acento-rgb) / 0.8); }
 .boton-primario:hover { filter: brightness(1.06); }
@@ -231,7 +231,13 @@ button { font: inherit; color: inherit; }
 .segmentos button { background: transparent; border: 0; padding: 6px 12px; min-height: 34px; border-radius: 999px; font-size: 13px; color: var(--tinta-2); cursor: pointer; transition: background 180ms var(--ease), color 180ms var(--ease); }
 .segmentos button[aria-pressed="true"] { background: var(--vidrio-fuerte); color: var(--tinta); box-shadow: var(--brillo); }
 
+/* Utilidades */
+.espacio { flex: 1; }
+.alinear-derecha { margin-left: auto; }
+.avatar-s { width: 28px; height: 28px; font-size: 11px; }
+
 /* Selector de fondo */
+.selector-fondo { position: relative; display: inline-block; }
 .menu-fondo { position: absolute; top: calc(100% + 8px); right: 0; width: min(340px, calc(100vw - 32px)); padding: 16px; border-radius: var(--radio-m); background: var(--vidrio-fuerte); display: flex; flex-direction: column; gap: 12px; z-index: 30; animation: subir 260ms var(--ease) both; }
 .muestras-fondo { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .muestra-fondo { aspect-ratio: 1; border-radius: 12px; border: 2px solid transparent; cursor: pointer; background-size: cover; background-position: center; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15); transition: transform 160ms var(--resorte), border-color 180ms var(--ease); }
@@ -271,7 +277,9 @@ button { font: inherit; color: inherit; }
   .tarjeta { padding: 18px; border-radius: 20px; }
   .cifra { font-size: 36px; }
   .barra-inferior { display: flex; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 10; justify-content: space-around; padding: 6px; border-radius: 22px; background: var(--vidrio-fuerte); }
+  .barra-inferior a, .barra-inferior button { background: transparent; border: 0; cursor: pointer; font: inherit; }
   .barra-inferior a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--tinta-3); min-width: 56px; min-height: 48px; justify-content: center; border-radius: 16px; }
+  .barra-inferior button { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--tinta-3); min-width: 56px; min-height: 48px; justify-content: center; border-radius: 16px; }
   .barra-inferior a[aria-current="page"] { color: var(--tinta); background: var(--relleno-2); }
   .panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 88vh; animation: subir 320ms var(--ease); }
   .campo { grid-template-columns: 1fr; gap: 2px; }

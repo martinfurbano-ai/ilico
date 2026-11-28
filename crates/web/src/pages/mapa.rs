@@ -11,3 +11,14 @@ pub fn Mapa() -> impl IntoView {
         </AppShell>
     }
 }
+
+/// Mapa vivo reutilizable (W3 lo implementa; W2 lo usa en la entrevista).
+/// `fuentes`: fuentes conectadas; con todas, es el mapa completo. `compacto`: versión para la columna de la entrevista.
+#[component]
+pub fn MapaVivo(
+    #[prop(into)] fuentes: Signal<Vec<memoria::model::Fuente>>,
+    #[prop(optional)] compacto: bool,
+) -> impl IntoView {
+    let _ = compacto;
+    view! { <div class="mapa">{move || format!("{} fuentes", fuentes.get().len())}</div> }
+}
