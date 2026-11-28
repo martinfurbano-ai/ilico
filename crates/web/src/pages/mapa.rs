@@ -95,7 +95,7 @@ struct Medidas {
     fuente: f64,
 }
 const NORMAL: Medidas = Medidas {
-    fila: 40.0,
+    fila: 44.0,
     fuente: 66.0,
 };
 const COMPACTA: Medidas = Medidas {

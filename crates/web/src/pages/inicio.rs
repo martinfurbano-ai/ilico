@@ -601,7 +601,7 @@ pub fn Inicio() -> impl IntoView {
                     </Tarjeta>
                 </div>
                 <p class="texto-3">
-                    "¿Otra duda? Escríbela arriba o entra a " <a href="/preguntale" style="text-decoration: underline">"Pregúntale"</a>"."
+                    "¿Otra duda? Escríbela arriba o entra a " <a href="/preguntale" class="enlace-subrayado">"Pregúntale"</a>"."
                 </p>
             </section>
             <section class="pila" aria-labelledby="kpis-titulo">

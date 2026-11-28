@@ -408,3 +408,16 @@ details > summary { min-height: 44px; cursor: pointer; }
 .lista { margin: 0; padding-left: 22px; }
 .lista > li { margin: 0 0 8px; }
 .recorte-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Compuerta UX: todo objetivo táctil de 44 px como mínimo */
+.buscador { padding-top: 0; padding-bottom: 0; min-height: 44px; }
+.buscador input { min-height: 44px; font-size: 16px; }
+.entrada input { min-height: 44px; }
+.mapa-caja { min-height: 44px; }
+.menu-fondo button, .menu-fondo label { min-height: 44px; }
+.enlace-subrayado { display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; color: var(--tinta); }
+
+/* En teléfono el menú de fondo se ancla a la pantalla, no al botón, para no salirse por la izquierda */
+@media (max-width: 720px) {
+  .menu-fondo { position: fixed; top: 76px; left: 12px; right: 12px; width: auto; transform-origin: top center; }
+}
