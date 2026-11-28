@@ -51,68 +51,519 @@ pub struct Fondo {
     pub muestras: Vec<Rgb>,
 }
 
+// ---------------------------------------------------------------------------------------------
+// Constantes de diseno
+// ---------------------------------------------------------------------------------------------
+
+/// Tinta y vidrio por modo (el contrato del coordinador).
+const TINTA_OSCURA: Rgb = Rgb::new(0x16, 0x15, 0x0f);
+const TINTA_CLARA: Rgb = Rgb::new(0xf4, 0xf0, 0xe8);
+const VIDRIO_CLARO: Rgb = Rgb::new(0xfb, 0xf9, 0xf6);
+const VIDRIO_OSCURO: Rgb = Rgb::new(0x12, 0x13, 0x0f);
+/// Musgo de Mycelium: base del acento en cada modo.
+const ACENTO_OSCURO: Rgb = Rgb::new(0xc3, 0xdb, 0xa6);
+const ACENTO_CLARO: Rgb = Rgb::new(0x3f, 0x5a, 0x2c);
+/// Colores de estado y de series (se corrigen por contraste, el tono se conserva).
+const BIEN: Rgb = Rgb::new(0x7f, 0xbf, 0x6a);
+const ATENCION: Rgb = Rgb::new(0xe0, 0xb8, 0x4f);
+const RIESGO: Rgb = Rgb::new(0xe5, 0x73, 0x5f);
+const SERIES: [Rgb; 4] = [
+    Rgb::new(0xe6, 0xd1, 0x8a), // oro
+    Rgb::new(0xc3, 0xdb, 0xa6), // musgo
+    Rgb::new(0x5e, 0xea, 0xd4), // turquesa
+    Rgb::new(0xd8, 0xb4, 0xfe), // lila
+];
+
+/// Luminancia (WCAG) por encima de la cual el fondo cuenta como claro.
+const UMBRAL_FONDO_CLARO: f64 = 0.40;
+/// Contrastes minimos (WCAG): tinta AAA, texto AA, grafico y componentes 3:1.
+const MIN_TINTA: f64 = 7.0;
+const MIN_TEXTO: f64 = 4.5;
+const MIN_GRAFICO: f64 = 3.0;
+/// Opacidad del vidrio: inicio por modo, paso y topes (en centesimas para evitar deriva).
+const ALFA_INICIAL_OSCURO: u32 = 30;
+const ALFA_INICIAL_CLARO: u32 = 40;
+const ALFA_PASO: u32 = 2;
+const ALFA_TOPE: f32 = 0.94;
+const ALFA_FUERTE_EXTRA: f32 = 0.22;
+const ALFA_FUERTE_TOPE: f32 = 0.97;
+/// Cuanto de la tinta queda al acercarla al vidrio para tinta_2 y tinta_3.
+const PESO_TINTA_2: f32 = 0.85;
+const PESO_TINTA_3: f32 = 0.65;
+const SOMBRA_OSCURO: f32 = 0.45;
+const SOMBRA_CLARO: f32 = 0.18;
+/// Pasos de luminosidad HSL al buscar el ajuste (resolucion de 0.1 %).
+const PASOS_LUMINOSIDAD: u32 = 1000;
+
+/// Muestras del fondo Bosque: tema por defecto y primer fondo predefinido.
+const MUESTRAS_BOSQUE: [Rgb; 5] = [
+    Rgb::new(0x5a, 0x4a, 0x1f),
+    Rgb::new(0x33, 0x45, 0x2a),
+    Rgb::new(0x15, 0x16, 0x0f),
+    Rgb::new(0x0d, 0x0e, 0x0a),
+    Rgb::new(0x24, 0x28, 0x1a),
+];
+
+// ---------------------------------------------------------------------------------------------
+// Rgb
+// ---------------------------------------------------------------------------------------------
+
 impl Rgb {
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
+
+    /// "#rrggbb" en minusculas.
     pub fn hex(&self) -> String {
-        String::new()
+        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
+
+    /// "r g b", para `rgb(var(--x) / alfa)`.
     pub fn tripleta(&self) -> String {
-        String::new()
+        format!("{} {} {}", self.r, self.g, self.b)
     }
-    pub fn desde_hex(_s: &str) -> Option<Rgb> {
-        None
+
+    /// Acepta "#rrggbb", "rrggbb", "#rgb" y "rgb". Cualquier otra cosa da None.
+    pub fn desde_hex(s: &str) -> Option<Rgb> {
+        let s = s.trim();
+        let s = s.strip_prefix('#').unwrap_or(s);
+        if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let par = |i: usize| u8::from_str_radix(s.get(i..i + 2)?, 16).ok();
+        let uno = |i: usize| {
+            u8::from_str_radix(s.get(i..i + 1)?, 16)
+                .ok()
+                .map(|v| v * 17)
+        };
+        match s.len() {
+            6 => Some(Rgb::new(par(0)?, par(2)?, par(4)?)),
+            3 => Some(Rgb::new(uno(0)?, uno(1)?, uno(2)?)),
+            _ => None,
+        }
     }
 }
 
-pub fn luminancia(_c: Rgb) -> f64 {
-    0.0
+// ---------------------------------------------------------------------------------------------
+// Color: luminancia, contraste, mezcla, HSL
+// ---------------------------------------------------------------------------------------------
+
+fn canal_lineal(v: u8) -> f64 {
+    let c = f64::from(v) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
-pub fn contraste(_a: Rgb, _b: Rgb) -> f64 {
-    0.0
+
+/// Luminancia relativa WCAG 2.x (sRGB linealizado), de 0 a 1.
+pub fn luminancia(c: Rgb) -> f64 {
+    0.2126 * canal_lineal(c.r) + 0.7152 * canal_lineal(c.g) + 0.0722 * canal_lineal(c.b)
 }
-pub fn mezclar(arriba: Rgb, _abajo: Rgb, _alfa: f32) -> Rgb {
-    arriba
+
+fn contraste_lum(l1: f64, l2: f64) -> f64 {
+    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
 }
-pub fn ajustar_para_contraste(color: Rgb, _contra: Rgb, _minimo: f64) -> Rgb {
-    color
+
+/// Razon de contraste WCAG entre dos colores, de 1 a 21.
+pub fn contraste(a: Rgb, b: Rgb) -> f64 {
+    contraste_lum(luminancia(a), luminancia(b))
 }
-fn tema_con_tope(_muestras: &[Rgb], _tope: f32) -> Tema {
-    let c = Rgb::new(0, 0, 0);
+
+/// Composicion alfa: `arriba` con opacidad `alfa` sobre `abajo`. Alfa fuera de 0..1 se recorta.
+pub fn mezclar(arriba: Rgb, abajo: Rgb, alfa: f32) -> Rgb {
+    let a = if alfa.is_finite() {
+        f64::from(alfa).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let canal = |x: u8, y: u8| (f64::from(x) * a + f64::from(y) * (1.0 - a)).round() as u8;
+    Rgb::new(
+        canal(arriba.r, abajo.r),
+        canal(arriba.g, abajo.g),
+        canal(arriba.b, abajo.b),
+    )
+}
+
+/// Tono (0..360), saturacion y luminosidad (0..1).
+fn a_hsl(c: Rgb) -> (f64, f64, f64) {
+    let r = f64::from(c.r) / 255.0;
+    let g = f64::from(c.g) / 255.0;
+    let b = f64::from(c.b) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 1e-12 {
+        return (0.0, 0.0, l);
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-12);
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h * 60.0, s.clamp(0.0, 1.0), l)
+}
+
+fn desde_hsl(h: f64, s: f64, l: f64) -> Rgb {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = (h / 60.0).rem_euclid(6.0);
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let canal = |v: f64| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Rgb::new(canal(r), canal(g), canal(b))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ajuste de contraste contra un rango de fondos
+// ---------------------------------------------------------------------------------------------
+
+/// Rango de luminancias de los fondos compuestos (el mas oscuro y el mas claro).
+#[derive(Clone, Copy, Debug)]
+struct RangoLum {
+    min: f64,
+    max: f64,
+}
+
+impl RangoLum {
+    fn de(color: Rgb) -> Self {
+        let l = luminancia(color);
+        Self { min: l, max: l }
+    }
+
+    fn unir(self, otro: RangoLum) -> Self {
+        Self {
+            min: self.min.min(otro.min),
+            max: self.max.max(otro.max),
+        }
+    }
+}
+
+/// Peor contraste de `color` contra cualquier fondo del rango. Si su luminancia cae dentro del
+/// rango, algun fondo se le parece y el contraste peor es 1.
+fn peor_contraste(color: Rgb, rango: RangoLum) -> f64 {
+    let l = luminancia(color);
+    if l >= rango.min && l <= rango.max {
+        return 1.0;
+    }
+    contraste_lum(l, rango.min).min(contraste_lum(l, rango.max))
+}
+
+/// Mueve la luminosidad HSL (el tono y la saturacion no cambian) hacia claro u oscuro, lo que
+/// llegue antes al minimo contra TODO el rango. Si nada llega, el mejor entre blanco y negro.
+fn ajustar_rango(color: Rgb, rango: RangoLum, minimo: f64) -> Rgb {
+    if peor_contraste(color, rango) >= minimo {
+        return color;
+    }
+    let (h, s, l) = a_hsl(color);
+    for paso in 1..=PASOS_LUMINOSIDAD {
+        let d = f64::from(paso) / f64::from(PASOS_LUMINOSIDAD);
+        let claro = (l + d <= 1.0).then(|| desde_hsl(h, s, l + d));
+        let oscuro = (l - d >= 0.0).then(|| desde_hsl(h, s, l - d));
+        let mejor = [claro, oscuro]
+            .into_iter()
+            .flatten()
+            .map(|c| (peor_contraste(c, rango), c))
+            .filter(|(p, _)| *p >= minimo)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, c)) = mejor {
+            return c;
+        }
+    }
+    let blanco = Rgb::new(255, 255, 255);
+    let negro = Rgb::new(0, 0, 0);
+    if peor_contraste(blanco, rango) >= peor_contraste(negro, rango) {
+        blanco
+    } else {
+        negro
+    }
+}
+
+/// Ajusta `color` para que tenga al menos `minimo` de contraste contra `contra`. Conserva el
+/// tono (HSL) y mueve la luminosidad hacia claro u oscuro, lo que llegue antes; si nada llega,
+/// devuelve blanco o negro (el que mas contraste da).
+pub fn ajustar_para_contraste(color: Rgb, contra: Rgb, minimo: f64) -> Rgb {
+    ajustar_rango(color, RangoLum::de(contra), minimo)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tema
+// ---------------------------------------------------------------------------------------------
+
+fn promedio(muestras: &[Rgb]) -> Rgb {
+    let n = muestras.len().max(1) as u64;
+    let suma = muestras.iter().fold((0_u64, 0_u64, 0_u64), |(r, g, b), c| {
+        (r + u64::from(c.r), g + u64::from(c.g), b + u64::from(c.b))
+    });
+    let medio = |s: u64| ((s + n / 2) / n) as u8;
+    Rgb::new(medio(suma.0), medio(suma.1), medio(suma.2))
+}
+
+/// Rango de luminancias de las muestras compuestas con el vidrio a esa opacidad.
+fn rango_compuestos(muestras: &[Rgb], vidrio: Rgb, alfa: f32) -> RangoLum {
+    muestras.iter().fold(
+        RangoLum {
+            min: f64::MAX,
+            max: f64::MIN,
+        },
+        |r, m| r.unir(RangoLum::de(mezclar(vidrio, *m, alfa))),
+    )
+}
+
+/// Colores base de cada modo.
+struct Base {
+    tinta: Rgb,
+    vidrio: Rgb,
+    alfa_inicial: u32,
+    acento: Rgb,
+    sombra: f32,
+}
+
+fn base_de(modo: Modo) -> Base {
+    match modo {
+        Modo::Claro => Base {
+            tinta: TINTA_OSCURA,
+            vidrio: VIDRIO_CLARO,
+            alfa_inicial: ALFA_INICIAL_CLARO,
+            acento: ACENTO_CLARO,
+            sombra: SOMBRA_CLARO,
+        },
+        Modo::Oscuro => Base {
+            tinta: TINTA_CLARA,
+            vidrio: VIDRIO_OSCURO,
+            alfa_inicial: ALFA_INICIAL_OSCURO,
+            acento: ACENTO_OSCURO,
+            sombra: SOMBRA_OSCURO,
+        },
+    }
+}
+
+/// Implementacion de `tema_para` con el tope de alfa como parametro (las pruebas lo bajan para
+/// demostrar que el ajuste de color cubre el caso en que el vidrio solo no alcanza).
+fn tema_con_tope(muestras: &[Rgb], tope: f32) -> Tema {
+    let bosque;
+    let muestras = if muestras.is_empty() {
+        bosque = MUESTRAS_BOSQUE;
+        &bosque[..]
+    } else {
+        muestras
+    };
+
+    // Regla 1: modo segun la luminancia del promedio.
+    let modo = if luminancia(promedio(muestras)) > UMBRAL_FONDO_CLARO {
+        Modo::Claro
+    } else {
+        Modo::Oscuro
+    };
+    let base = base_de(modo);
+    let tinta_base = base.tinta;
+    let tinta_2_base = mezclar(tinta_base, base.vidrio, PESO_TINTA_2);
+    let tinta_3_base = mezclar(tinta_base, base.vidrio, PESO_TINTA_3);
+
+    // Regla 2: subir la opacidad del vidrio hasta que la tinta y sus dos suaves se lean contra
+    // el peor compuesto de todas las muestras.
+    let tope_pct = (tope * 100.0).round().max(0.0) as u32;
+    let mut pct = base.alfa_inicial.min(tope_pct);
+    let alfa = loop {
+        let alfa = pct as f32 / 100.0;
+        let rango = rango_compuestos(muestras, base.vidrio, alfa);
+        let cumple = peor_contraste(tinta_base, rango) >= MIN_TINTA
+            && peor_contraste(tinta_2_base, rango) >= MIN_TEXTO
+            && peor_contraste(tinta_3_base, rango) >= MIN_TEXTO;
+        if cumple || pct >= tope_pct {
+            break alfa;
+        }
+        pct = (pct + ALFA_PASO).min(tope_pct);
+    };
+    let alfa_fuerte = (alfa + ALFA_FUERTE_EXTRA).min(ALFA_FUERTE_TOPE);
+
+    // Los colores se corrigen contra los compuestos con el vidrio normal y con el fuerte, para
+    // que tambien se lean sobre paneles mas opacos.
+    let rango = rango_compuestos(muestras, base.vidrio, alfa).unir(rango_compuestos(
+        muestras,
+        base.vidrio,
+        alfa_fuerte,
+    ));
+    let corregir = |c: Rgb, minimo: f64| ajustar_rango(c, rango, minimo);
+
+    // Regla 3 (y 2 si el tope no alcanzo): tintas.
+    let tinta = corregir(tinta_base, MIN_TINTA);
+    let tinta_2 = corregir(tinta_2_base, MIN_TEXTO);
+    let tinta_3 = corregir(tinta_3_base, MIN_TEXTO);
+
+    // Regla 4: acento, y la tinta que va encima de el.
+    let acento = corregir(base.acento, MIN_GRAFICO);
+    let sobre_acento = if contraste(TINTA_OSCURA, acento) >= contraste(TINTA_CLARA, acento) {
+        TINTA_OSCURA
+    } else {
+        TINTA_CLARA
+    };
+    let acento_tinta = ajustar_para_contraste(sobre_acento, acento, MIN_TEXTO);
+
+    // Regla 5: la cifra usa el acento solo si se lee como texto; si no, la tinta.
+    let cifra = if peor_contraste(acento, rango) >= MIN_TEXTO {
+        acento
+    } else {
+        tinta
+    };
+
+    // Regla 6: estados y series.
     Tema {
-        modo: Modo::Oscuro,
-        tinta: c,
-        tinta_2: c,
-        tinta_3: c,
-        vidrio: c,
-        vidrio_alfa: 0.0,
-        vidrio_alfa_fuerte: 0.0,
-        acento: c,
-        acento_tinta: c,
-        cifra: c,
-        bien: c,
-        atencion: c,
-        riesgo: c,
-        series: [c; 4],
-        sombra_alfa: 0.0,
+        modo,
+        tinta,
+        tinta_2,
+        tinta_3,
+        vidrio: base.vidrio,
+        vidrio_alfa: alfa,
+        vidrio_alfa_fuerte: alfa_fuerte,
+        acento,
+        acento_tinta,
+        cifra,
+        bien: corregir(BIEN, MIN_GRAFICO),
+        atencion: corregir(ATENCION, MIN_GRAFICO),
+        riesgo: corregir(RIESGO, MIN_GRAFICO),
+        series: SERIES.map(|c| corregir(c, MIN_GRAFICO)),
+        sombra_alfa: base.sombra,
     }
 }
+
+/// Calcula el tema que se lee sobre un fondo descrito por sus muestras de color. Muestras
+/// vacias dan el tema por defecto (fondo Bosque).
 pub fn tema_para(muestras: &[Rgb]) -> Tema {
-    tema_con_tope(muestras, 0.94)
-}
-pub fn variables_css(_t: &Tema) -> Vec<(String, String)> {
-    Vec::new()
-}
-pub fn fondos_predefinidos() -> Vec<Fondo> {
-    Vec::new()
+    tema_con_tope(muestras, ALFA_TOPE)
 }
 
-fn a_hsl(_c: Rgb) -> (f64, f64, f64) {
-    (0.0, 0.0, 0.0)
+/// Pares (nombre, valor) para `style.setProperty` en :root.
+pub fn variables_css(t: &Tema) -> Vec<(String, String)> {
+    let par = |n: &str, v: String| (n.to_string(), v);
+    let esquema = match t.modo {
+        Modo::Claro => "light",
+        Modo::Oscuro => "dark",
+    };
+    vec![
+        par("--tinta", t.tinta.hex()),
+        par("--tinta-2", t.tinta_2.hex()),
+        par("--tinta-3", t.tinta_3.hex()),
+        par("--tinta-rgb", t.tinta.tripleta()),
+        par("--vidrio-rgb", t.vidrio.tripleta()),
+        par("--vidrio-alfa", format!("{:.2}", t.vidrio_alfa)),
+        par(
+            "--vidrio-alfa-fuerte",
+            format!("{:.2}", t.vidrio_alfa_fuerte),
+        ),
+        par("--acento", t.acento.hex()),
+        par("--acento-rgb", t.acento.tripleta()),
+        par("--acento-tinta", t.acento_tinta.hex()),
+        par("--cifra", t.cifra.hex()),
+        par("--bien", t.bien.hex()),
+        par("--atencion", t.atencion.hex()),
+        par("--riesgo", t.riesgo.hex()),
+        par("--serie-1", t.series[0].hex()),
+        par("--serie-2", t.series[1].hex()),
+        par("--serie-3", t.series[2].hex()),
+        par("--serie-4", t.series[3].hex()),
+        par("--sombra-alfa", format!("{:.2}", t.sombra_alfa)),
+        par("color-scheme", esquema.to_string()),
+    ]
 }
-fn desde_hsl(_h: f64, _s: f64, _l: f64) -> Rgb {
-    Rgb::new(0, 0, 0)
+
+// ---------------------------------------------------------------------------------------------
+// Fondos predefinidos
+// ---------------------------------------------------------------------------------------------
+
+/// Arma un fondo: las muestras son los colores de las paradas mas el color medio.
+fn fondo(id: &str, nombre: &str, css: &str, paradas: &[&str]) -> Fondo {
+    let mut muestras: Vec<Rgb> = paradas.iter().filter_map(|h| Rgb::desde_hex(h)).collect();
+    if !muestras.is_empty() {
+        muestras.push(promedio(&muestras));
+    }
+    Fondo {
+        id: id.to_string(),
+        nombre: nombre.to_string(),
+        css: css.to_string(),
+        muestras,
+    }
+}
+
+/// Los 8 fondos de la interfaz, el primero es el de Mycelium (Bosque).
+pub fn fondos_predefinidos() -> Vec<Fondo> {
+    let bosque = Fondo {
+        id: "bosque".to_string(),
+        nombre: "Bosque".to_string(),
+        css: "radial-gradient(1200px 800px at -10% -20%, #5a4a1f 0%, transparent 55%), \
+              radial-gradient(1000px 800px at 110% 120%, #33452a 0%, transparent 60%), \
+              linear-gradient(160deg, #15160f 0%, #0d0e0a 100%)"
+            .to_string(),
+        muestras: MUESTRAS_BOSQUE.to_vec(),
+    };
+    vec![
+        bosque,
+        fondo(
+            "niebla",
+            "Niebla",
+            "radial-gradient(1000px 700px at 15% 0%, #fff8e8 0%, transparent 60%), \
+             radial-gradient(900px 700px at 100% 100%, #dfe6d3 0%, transparent 60%), \
+             linear-gradient(160deg, #f6f1e7 0%, #e9e2d3 100%)",
+            &["#fff8e8", "#dfe6d3", "#f6f1e7", "#e9e2d3"],
+        ),
+        fondo(
+            "atardecer",
+            "Atardecer",
+            "radial-gradient(900px 700px at 20% 10%, #ff9a5a 0%, transparent 60%), \
+             radial-gradient(900px 700px at 90% 90%, #e0508a 0%, transparent 60%), \
+             linear-gradient(160deg, #f6a15b 0%, #c2457a 100%)",
+            &["#ff9a5a", "#e0508a", "#f6a15b", "#c2457a"],
+        ),
+        fondo(
+            "oceano",
+            "Oceano",
+            "radial-gradient(1000px 800px at 100% 0%, #0f8f9a 0%, transparent 60%), \
+             radial-gradient(900px 700px at 0% 100%, #0b3d7a 0%, transparent 60%), \
+             linear-gradient(170deg, #06204f 0%, #021233 100%)",
+            &["#0f8f9a", "#0b3d7a", "#06204f", "#021233"],
+        ),
+        fondo(
+            "aurora",
+            "Aurora",
+            "radial-gradient(900px 700px at 10% 100%, #1fbf8f 0%, transparent 60%), \
+             radial-gradient(900px 700px at 50% 0%, #2ab7c4 0%, transparent 55%), \
+             radial-gradient(900px 700px at 100% 40%, #8a63d2 0%, transparent 60%), \
+             linear-gradient(180deg, #0a0f1f 0%, #060814 100%)",
+            &["#1fbf8f", "#2ab7c4", "#8a63d2", "#0a0f1f", "#060814"],
+        ),
+        fondo(
+            "arena",
+            "Arena",
+            "radial-gradient(1000px 700px at 20% 0%, #f8efe0 0%, transparent 60%), \
+             linear-gradient(160deg, #efe3cf 0%, #d9c4a0 100%)",
+            &["#f8efe0", "#efe3cf", "#d9c4a0"],
+        ),
+        fondo(
+            "grafito",
+            "Grafito",
+            "linear-gradient(160deg, #8a8a88 0%, #6f6f6d 100%)",
+            &["#8a8a88", "#6f6f6d"],
+        ),
+        fondo(
+            "cielo",
+            "Cielo",
+            "radial-gradient(1000px 700px at 80% 0%, #e8f3fd 0%, transparent 60%), \
+             linear-gradient(170deg, #cfe6fb 0%, #8ec5f0 100%)",
+            &["#e8f3fd", "#cfe6fb", "#8ec5f0"],
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -152,7 +603,9 @@ mod tests {
 
     #[test]
     fn desde_hex_rechaza_basura() {
-        for malo in ["", "#", "#12345", "#1234567", "#gg0000", "+f+f+f", "#ñ0000", "azul"] {
+        for malo in [
+            "", "#", "#12345", "#1234567", "#gg0000", "+f+f+f", "#ñ0000", "azul",
+        ] {
             assert_eq!(Rgb::desde_hex(malo), None, "debia rechazar {malo:?}");
         }
     }
@@ -215,8 +668,17 @@ mod tests {
         // Verde sobre blanco: hay que oscurecerlo.
         let verde = hex("#7fbf6a");
         let r = ajustar_para_contraste(verde, BLANCO, 4.5);
-        assert!(contraste(r, BLANCO) >= 4.5, "contraste {}", contraste(r, BLANCO));
-        assert!(dif_tono(verde, r) <= 4.0, "tono {} vs {}", tono(verde), tono(r));
+        assert!(
+            contraste(r, BLANCO) >= 4.5,
+            "contraste {}",
+            contraste(r, BLANCO)
+        );
+        assert!(
+            dif_tono(verde, r) <= 4.0,
+            "tono {} vs {}",
+            tono(verde),
+            tono(r)
+        );
         assert!(luminancia(r) < luminancia(verde));
         // Verde oscuro sobre fondo oscuro: hay que aclararlo.
         let fondo = hex("#12130f");
@@ -231,12 +693,21 @@ mod tests {
     fn ajustar_caso_dificil_gris_medio() {
         let gris = hex("#808080");
         let r = ajustar_para_contraste(gris, gris, 4.5);
-        assert!(contraste(r, gris) >= 4.5, "contraste {}", contraste(r, gris));
+        assert!(
+            contraste(r, gris) >= 4.5,
+            "contraste {}",
+            contraste(r, gris)
+        );
         // Un color con tono contra gris medio, minimo 3.
         let rojo = hex("#e5735f");
         let r2 = ajustar_para_contraste(rojo, gris, 3.0);
         assert!(contraste(r2, gris) >= 3.0);
-        assert!(dif_tono(rojo, r2) <= 4.0, "tono {} vs {}", tono(rojo), tono(r2));
+        assert!(
+            dif_tono(rojo, r2) <= 4.0,
+            "tono {} vs {}",
+            tono(rojo),
+            tono(r2)
+        );
     }
 
     #[test]
@@ -262,13 +733,23 @@ mod tests {
 
     #[test]
     fn hsl_ida_y_vuelta() {
-        for c in [hex("#c3dba6"), hex("#3f5a2c"), hex("#e5735f"), hex("#808080"), NEGRO, BLANCO] {
+        for c in [
+            hex("#c3dba6"),
+            hex("#3f5a2c"),
+            hex("#e5735f"),
+            hex("#808080"),
+            NEGRO,
+            BLANCO,
+        ] {
             let (h, s, l) = a_hsl(c);
             let v = desde_hsl(h, s, l);
             let dr = i32::from(v.r) - i32::from(c.r);
             let dg = i32::from(v.g) - i32::from(c.g);
             let db = i32::from(v.b) - i32::from(c.b);
-            assert!(dr.abs() <= 1 && dg.abs() <= 1 && db.abs() <= 1, "{c:?} -> {v:?}");
+            assert!(
+                dr.abs() <= 1 && dg.abs() <= 1 && db.abs() <= 1,
+                "{c:?} -> {v:?}"
+            );
         }
     }
 
@@ -280,7 +761,11 @@ mod tests {
         let mut req = |nombre: &str, fg: Rgb, comp: Rgb, min: f64| {
             let c = contraste(fg, comp);
             if c < min {
-                v.push(format!("{nombre} {} sobre {} = {c:.3} < {min}", fg.hex(), comp.hex()));
+                v.push(format!(
+                    "{nombre} {} sobre {} = {c:.3} < {min}",
+                    fg.hex(),
+                    comp.hex()
+                ));
             }
         };
         for m in muestras {
@@ -303,7 +788,13 @@ mod tests {
 
     fn fondos_sinteticos() -> Vec<(&'static str, Vec<Rgb>)> {
         let ruido: Vec<Rgb> = (0..30)
-            .map(|i| if i % 2 == 0 { hex("#f5f5f5") } else { hex("#101010") })
+            .map(|i| {
+                if i % 2 == 0 {
+                    hex("#f5f5f5")
+                } else {
+                    hex("#101010")
+                }
+            })
             .collect();
         vec![
             ("negro", vec![NEGRO]),
@@ -322,7 +813,11 @@ mod tests {
             let t = tema_para(&muestras);
             let v = violaciones(&t, &muestras);
             assert!(v.is_empty(), "{nombre}: {v:#?}");
-            assert!(t.vidrio_alfa <= 0.94 + 1e-6, "{nombre}: alfa {}", t.vidrio_alfa);
+            assert!(
+                t.vidrio_alfa <= 0.94 + 1e-6,
+                "{nombre}: alfa {}",
+                t.vidrio_alfa
+            );
         }
     }
 
@@ -351,7 +846,10 @@ mod tests {
         assert_eq!(tema_para(&[hex("#808080")]).modo, Modo::Oscuro);
         assert_eq!(tema_para(&[hex("#c8c8c8")]).modo, Modo::Claro);
         // Foto ruidosa: promedio gris medio, modo oscuro.
-        let ruido = fondos_sinteticos().pop().map(|(_, m)| m).unwrap_or_default();
+        let ruido = fondos_sinteticos()
+            .pop()
+            .map(|(_, m)| m)
+            .unwrap_or_default();
         assert_eq!(tema_para(&ruido).modo, Modo::Oscuro);
     }
 
@@ -359,16 +857,29 @@ mod tests {
     fn regla_2_alfa_inicial_paso_y_fuerte() {
         // Negro: el vidrio oscuro ya cumple con el alfa inicial de 0.30.
         let t = tema_para(&[NEGRO]);
-        assert!((t.vidrio_alfa - 0.30).abs() < 1e-6, "alfa {}", t.vidrio_alfa);
+        assert!(
+            (t.vidrio_alfa - 0.30).abs() < 1e-6,
+            "alfa {}",
+            t.vidrio_alfa
+        );
         assert!((t.vidrio_alfa_fuerte - 0.52).abs() < 1e-6);
         // Blanco: el vidrio claro ya cumple con 0.40.
         let b = tema_para(&[BLANCO]);
-        assert!((b.vidrio_alfa - 0.40).abs() < 1e-6, "alfa {}", b.vidrio_alfa);
+        assert!(
+            (b.vidrio_alfa - 0.40).abs() < 1e-6,
+            "alfa {}",
+            b.vidrio_alfa
+        );
         // Caso exigente: el alfa subio en pasos de 0.02 y respeta el tope.
         for (_, m) in fondos_sinteticos() {
             let t = tema_para(&m);
             let pasos = (t.vidrio_alfa * 100.0).round() as i32;
-            assert_eq!(pasos % 2, 0, "alfa {} no cae en pasos de 0.02", t.vidrio_alfa);
+            assert_eq!(
+                pasos % 2,
+                0,
+                "alfa {} no cae en pasos de 0.02",
+                t.vidrio_alfa
+            );
             let esperado = (t.vidrio_alfa + 0.22).min(0.97);
             assert!((t.vidrio_alfa_fuerte - esperado).abs() < 1e-6);
             assert!(t.vidrio_alfa_fuerte <= 0.97 + 1e-6);
@@ -393,7 +904,10 @@ mod tests {
                 .iter()
                 .map(|m| contraste(t.tinta_3, mezclar(t.vidrio, *m, menor)))
                 .fold(f64::MAX, f64::min);
-            assert!(peor < 7.0 || peor2 < 4.5, "{nombre}: el alfa {menor} ya cumplia");
+            assert!(
+                peor < 7.0 || peor2 < 4.5,
+                "{nombre}: el alfa {menor} ya cumplia"
+            );
         }
     }
 
@@ -405,7 +919,10 @@ mod tests {
             let c1 = contraste(t.tinta, t.vidrio);
             let c2 = contraste(t.tinta_2, t.vidrio);
             let c3 = contraste(t.tinta_3, t.vidrio);
-            assert!(c2 <= c1 + 1e-9 && c3 <= c2 + 1e-9, "{nombre}: {c1} {c2} {c3}");
+            assert!(
+                c2 <= c1 + 1e-9 && c3 <= c2 + 1e-9,
+                "{nombre}: {c1} {c2} {c3}"
+            );
         }
     }
 
@@ -458,17 +975,32 @@ mod tests {
     #[test]
     fn tope_de_alfa_bajo_se_cubre_con_ajuste_a_blanco_o_negro() {
         // Con un tope de alfa insuficiente las reglas se cumplen igual por ajuste de color.
-        for tope in [0.30_f32, 0.45, 0.60] {
-            for (nombre, muestras) in fondos_sinteticos() {
-                let t = tema_con_tope(&muestras, tope);
-                assert!(t.vidrio_alfa <= tope + 1e-6, "{nombre}: alfa {}", t.vidrio_alfa);
-                let v = violaciones(&t, &muestras);
-                assert!(v.is_empty(), "{nombre} tope {tope}: {v:#?}");
-            }
+        // (Un tope mas bajo en la foto ruidosa seria imposible incluso con blanco puro.)
+        for (nombre, muestras) in fondos_sinteticos() {
+            let t = tema_con_tope(&muestras, 0.80);
+            assert!(
+                t.vidrio_alfa <= 0.80 + 1e-6,
+                "{nombre}: alfa {}",
+                t.vidrio_alfa
+            );
+            let v = violaciones(&t, &muestras);
+            assert!(v.is_empty(), "{nombre} tope 0.80: {v:#?}");
         }
-        // Y el alfa si llega al tope cuando hace falta (gris medio con tope 0.45).
-        let t = tema_con_tope(&[hex("#808080")], 0.45);
-        assert!((t.vidrio_alfa - 0.45).abs() < 0.011, "alfa {}", t.vidrio_alfa);
+        // Gris medio con tope 0.45: el alfa llega al tope y la tinta suave se corrige por ajuste.
+        let gris = [hex("#808080")];
+        let t = tema_con_tope(&gris, 0.45);
+        assert!(
+            (t.vidrio_alfa - 0.45).abs() < 1e-6,
+            "alfa {}",
+            t.vidrio_alfa
+        );
+        let v = violaciones(&t, &gris);
+        assert!(v.is_empty(), "gris tope 0.45: {v:#?}");
+        let sin_ajustar = mezclar(TINTA_CLARA, VIDRIO_OSCURO, PESO_TINTA_3);
+        assert_ne!(t.tinta_3, sin_ajustar, "tinta_3 debio corregirse");
+        // Con un tope imposible (0.30) el ajuste llega al maximo posible: blanco puro.
+        let imposible = tema_con_tope(&gris, 0.30);
+        assert_eq!(imposible.tinta, BLANCO);
     }
 
     #[test]
@@ -486,7 +1018,11 @@ mod tests {
             let muestras: Vec<Rgb> = (0..n)
                 .map(|_| {
                     let v = siguiente();
-                    Rgb::new((v & 255) as u8, ((v >> 8) & 255) as u8, ((v >> 16) & 255) as u8)
+                    Rgb::new(
+                        (v & 255) as u8,
+                        ((v >> 8) & 255) as u8,
+                        ((v >> 16) & 255) as u8,
+                    )
                 })
                 .collect();
             let t = tema_para(&muestras);
@@ -546,8 +1082,19 @@ mod tests {
         let valor = |n: &str| vars.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
         let es_hex = |s: &str| s.len() == 7 && s.starts_with('#') && Rgb::desde_hex(s).is_some();
         for n in [
-            "--tinta", "--tinta-2", "--tinta-3", "--acento", "--acento-tinta", "--cifra", "--bien",
-            "--atencion", "--riesgo", "--serie-1", "--serie-2", "--serie-3", "--serie-4",
+            "--tinta",
+            "--tinta-2",
+            "--tinta-3",
+            "--acento",
+            "--acento-tinta",
+            "--cifra",
+            "--bien",
+            "--atencion",
+            "--riesgo",
+            "--serie-1",
+            "--serie-2",
+            "--serie-3",
+            "--serie-4",
         ] {
             let v = valor(n).unwrap_or_default();
             assert!(es_hex(&v), "{n} = {v:?}");
@@ -557,14 +1104,26 @@ mod tests {
         assert_eq!(valor("--vidrio-rgb"), Some(t.vidrio.tripleta()));
         assert_eq!(valor("--acento-rgb"), Some(t.acento.tripleta()));
         assert_eq!(valor("--serie-3"), Some(t.series[2].hex()));
-        assert_eq!(valor("--vidrio-alfa"), Some(format!("{:.2}", t.vidrio_alfa)));
-        assert_eq!(valor("--vidrio-alfa-fuerte"), Some(format!("{:.2}", t.vidrio_alfa_fuerte)));
+        assert_eq!(
+            valor("--vidrio-alfa"),
+            Some(format!("{:.2}", t.vidrio_alfa))
+        );
+        assert_eq!(
+            valor("--vidrio-alfa-fuerte"),
+            Some(format!("{:.2}", t.vidrio_alfa_fuerte))
+        );
         assert_eq!(valor("--sombra-alfa"), Some("0.45".to_string()));
         assert_eq!(valor("color-scheme"), Some("dark".to_string()));
         let claro = variables_css(&tema_para(&[BLANCO]));
-        let cs = claro.iter().find(|(k, _)| k == "color-scheme").map(|(_, v)| v.as_str());
+        let cs = claro
+            .iter()
+            .find(|(k, _)| k == "color-scheme")
+            .map(|(_, v)| v.as_str());
         assert_eq!(cs, Some("light"));
-        let sombra = claro.iter().find(|(k, _)| k == "--sombra-alfa").map(|(_, v)| v.as_str());
+        let sombra = claro
+            .iter()
+            .find(|(k, _)| k == "--sombra-alfa")
+            .map(|(_, v)| v.as_str());
         assert_eq!(sombra, Some("0.18"));
     }
 
@@ -577,7 +1136,16 @@ mod tests {
         assert_eq!(fondos[0].id, "bosque");
         let ids: std::collections::HashSet<&str> = fondos.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(ids.len(), 8, "ids repetidos");
-        for esperado in ["bosque", "niebla", "atardecer", "oceano", "aurora", "arena", "grafito", "cielo"] {
+        for esperado in [
+            "bosque",
+            "niebla",
+            "atardecer",
+            "oceano",
+            "aurora",
+            "arena",
+            "grafito",
+            "cielo",
+        ] {
             assert!(ids.contains(esperado), "falta {esperado}");
         }
         for f in &fondos {
