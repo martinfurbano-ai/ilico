@@ -1,13 +1,720 @@
-//! Pantalla Permisos. STUB: lo implementa W4.
+//! Pantalla Permisos (W4): la frontera entre áreas.
+//!
+//! Celia propone seis reglas, Sofía ajusta el nivel, el dueño de cada dato dice sí (aquí se
+//! simula desde su Bandeja) y Amanita deja cada lectura en el registro. Todo el color sale de
+//! las clases de main.css; la lógica pura vive arriba y tiene pruebas nativas.
 
-use crate::components::{AppShell, Encabezado};
-use leptos::prelude::*;
+use std::time::Duration;
+
+use leptos::{html, prelude::*};
+use leptos_router::hooks::use_navigate;
+use memoria::model::{Area, Auditoria, EstadoRegla, Nivel, Persona, ReglaCompartir, Tono};
+use memoria::permisos::{aprobar, rechazar, registro_auditoria, reglas_propuestas};
+
+use crate::components::{
+    AppShell, Avatar, Boton, Encabezado, Estado, Pensando, TamanoAvatar, Tarjeta, Variante,
+};
+use crate::estado::EstadoApp;
+
+/// Lo que tarda el "sí" simulado del dueño del dato.
+const ESPERA_BANDEJA_MS: u64 = 1400;
+/// Id de la persona que es Sofía en el corpus: sus reglas no pasan por la Bandeja de nadie.
+const ID_SOFIA: &str = "sofia";
+const RUTA_SIGUIENTE: &str = "/primer-dia";
+
+// ---------------------------------------------------------------------------
+// Lógica pura (con pruebas nativas)
+// ---------------------------------------------------------------------------
+
+/// Qué se pide hacer con una regla.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Orden {
+    /// Mandarla a la Bandeja del dueño (o aprobarla directo si el dueño es Sofía).
+    PedirSi,
+    /// Dejarla cerrada: no se comparte.
+    Cerrar,
+    /// Cambiar el nivel propuesto.
+    Nivel(Nivel),
+}
+
+/// Reglas de un mismo par de áreas, para mostrarlas juntas.
+#[derive(Clone, Debug, PartialEq)]
+struct Grupo {
+    titulo: String,
+    ids: Vec<String>,
+}
+
+fn nombre_area(a: Area) -> &'static str {
+    match a {
+        Area::Direccion => "Dirección",
+        Area::Ventas => "Ventas",
+        Area::Finanzas => "Finanzas",
+        Area::Operaciones => "Operaciones",
+        Area::Marketing => "Marketing",
+        Area::Legal => "Legal",
+        Area::Personas => "Personas",
+    }
+}
+
+/// Agrupa por par (de, a) en el orden en que aparece cada par por primera vez.
+fn grupos(reglas: &[ReglaCompartir]) -> Vec<Grupo> {
+    let pares = reglas
+        .iter()
+        .map(|r| (r.de, r.a))
+        .fold(Vec::new(), |acum, par| {
+            if acum.contains(&par) {
+                return acum;
+            }
+            [acum, vec![par]].concat()
+        });
+    pares
+        .into_iter()
+        .map(|(de, a)| Grupo {
+            titulo: format!("De {} a {}", nombre_area(de), nombre_area(a)),
+            ids: reglas
+                .iter()
+                .filter(|r| r.de == de && r.a == a)
+                .map(|r| r.id.clone())
+                .collect(),
+        })
+        .collect()
+}
+
+/// Nombre del dueño del dato: por id, si no por primer nombre, si no el id con mayúscula.
+pub(super) fn nombre_dueno(personas: &[Persona], dueno_id: &str) -> String {
+    let buscado = dueno_id.to_lowercase();
+    let por_id = personas.iter().find(|p| p.id.to_lowercase() == buscado);
+    let por_nombre = || {
+        personas.iter().find(|p| {
+            p.nombre.split_whitespace().next().map(str::to_lowercase) == Some(buscado.clone())
+        })
+    };
+    if let Some(p) = por_id.or_else(por_nombre) {
+        return p.nombre.clone();
+    }
+    let mut letras = dueno_id.chars();
+    match letras.next() {
+        Some(primera) => primera.to_uppercase().chain(letras).collect(),
+        None => String::new(),
+    }
+}
+
+/// Devuelve las reglas con el nivel de una regla cambiado. No toca la entrada.
+fn con_nivel(reglas: &[ReglaCompartir], id: &str, nivel: Nivel) -> Vec<ReglaCompartir> {
+    reglas
+        .iter()
+        .map(|r| {
+            if r.id == id {
+                ReglaCompartir { nivel, ..r.clone() }
+            } else {
+                r.clone()
+            }
+        })
+        .collect()
+}
+
+/// El nivel solo se puede ajustar en lo que Celia no propuso como "nunca" (nómina y salarios
+/// se quedan cerrados).
+fn nivel_editable(id: &str) -> bool {
+    reglas_propuestas()
+        .iter()
+        .find(|r| r.id == id)
+        .is_some_and(|r| r.nivel != Nivel::Nunca)
+}
+
+fn texto_nivel(n: Nivel) -> &'static str {
+    match n {
+        Nivel::Completo => "Lo ve completo",
+        Nivel::SoloResumen => "Ve solo un resumen",
+        Nivel::Nunca => "No lo ve nunca",
+    }
+}
+
+fn etiqueta_segmento(n: Nivel) -> &'static str {
+    match n {
+        Nivel::Completo => "Completo",
+        Nivel::SoloResumen => "Solo resumen",
+        Nivel::Nunca => "Nunca",
+    }
+}
+
+fn tono_nivel(n: Nivel) -> Tono {
+    match n {
+        Nivel::Completo => Tono::Bien,
+        Nivel::SoloResumen => Tono::Atencion,
+        Nivel::Nunca => Tono::Neutro,
+    }
+}
+
+/// Cuántas reglas ya tienen respuesta (aprobadas o rechazadas).
+fn resueltas(reglas: &[ReglaCompartir]) -> usize {
+    reglas
+        .iter()
+        .filter(|r| r.estado != EstadoRegla::Propuesta)
+        .count()
+}
+
+/// "Queda 1 regla sin resolver." / "Quedan 3 reglas sin resolver."
+fn texto_pendientes(n: usize) -> String {
+    if n == 1 {
+        return "Queda 1 regla sin resolver. Lo que siga pendiente no se usa.".to_string();
+    }
+    format!("Quedan {n} reglas sin resolver. Lo que siga pendiente no se usa.")
+}
+
+fn porcentaje(hechas: usize, total: usize) -> usize {
+    if total == 0 {
+        return 0;
+    }
+    hechas * 100 / total
+}
+
+/// Agrega un id sin repetirlo, devolviendo una lista nueva.
+fn con_id(ids: &[String], id: &str) -> Vec<String> {
+    if ids.iter().any(|i| i == id) {
+        return ids.to_vec();
+    }
+    [ids, &[id.to_string()]].concat()
+}
+
+fn sin_id(ids: &[String], id: &str) -> Vec<String> {
+    ids.iter().filter(|i| *i != id).cloned().collect()
+}
+
+fn aviso_aprobada(dueno: &str, dato: &str, directo: bool) -> String {
+    if directo {
+        return format!("Aprobaste «{dato}». Amanita lo anotó en el registro.");
+    }
+    format!("{dueno} dijo que sí a «{dato}». Amanita lo anotó en el registro.")
+}
+
+fn aviso_cerrada(dato: &str, a: Area) -> String {
+    format!(
+        "Quedó cerrado: «{dato}» no se comparte con {}.",
+        nombre_area(a)
+    )
+}
+
+fn clave_auditoria(l: &Auditoria) -> String {
+    format!("{}|{}|{}|{}", l.honguito, l.que_hizo, l.permiso, l.cuando)
+}
+
+// ---------------------------------------------------------------------------
+// Pantalla
+// ---------------------------------------------------------------------------
 
 #[component]
 pub fn Permisos() -> impl IntoView {
+    let estado = EstadoApp::usar();
+    let navegar = use_navigate();
+    let en_bandeja = RwSignal::new(Vec::<String>::new());
+    let aviso = RwSignal::new(String::new());
+    let personas = estado.corpus.with_value(|c| c.personas.clone());
+    let por_grupo = estado.reglas.with_untracked(|r| grupos(r));
+
+    let aplicar = {
+        let personas = personas.clone();
+        Callback::new(move |(id, orden): (String, Orden)| {
+            let Some(regla) = estado
+                .reglas
+                .with_untracked(|r| r.iter().find(|x| x.id == id).cloned())
+            else {
+                return;
+            };
+            let dueno = nombre_dueno(&personas, &regla.dueno_id);
+            match orden {
+                Orden::Nivel(n) => estado.reglas.update(|r| *r = con_nivel(r, &id, n)),
+                Orden::Cerrar => {
+                    estado.reglas.update(|r| *r = rechazar(r, &id));
+                    aviso.set(aviso_cerrada(&regla.dato, regla.a));
+                }
+                Orden::PedirSi if regla.dueno_id == ID_SOFIA => {
+                    estado.reglas.update(|r| *r = aprobar(r, &id));
+                    aviso.set(aviso_aprobada(&dueno, &regla.dato, true));
+                }
+                Orden::PedirSi => {
+                    en_bandeja.update(|v| *v = con_id(v, &id));
+                    aviso.set(format!("Mandado a la Bandeja de {dueno}."));
+                    set_timeout(
+                        move || {
+                            let _ = estado.reglas.try_update(|r| *r = aprobar(r, &id));
+                            let _ = en_bandeja.try_update(|v| *v = sin_id(v, &id));
+                            let _ = aviso.try_set(aviso_aprobada(&dueno, &regla.dato, false));
+                        },
+                        Duration::from_millis(ESPERA_BANDEJA_MS),
+                    );
+                }
+            }
+        })
+    };
+
+    let hechas = Memo::new(move |_| estado.reglas.with(|r| resueltas(r)));
+    let total = estado.reglas.with_untracked(Vec::len);
+    let pendientes = move || total.saturating_sub(hechas.get());
+    let registro = Memo::new(move |_| estado.reglas.with(|r| registro_auditoria(r)));
+    let al_siguiente = Callback::new(move |_| navegar(RUTA_SIGUIENTE, Default::default()));
+    let reiniciar = Callback::new(move |_| {
+        estado.reglas.set(reglas_propuestas());
+        en_bandeja.set(Vec::new());
+        aviso.set("Volvimos al principio: las seis reglas esperan tu decisión.".to_string());
+    });
+
+    let tarjetas = por_grupo
+        .into_iter()
+        .map(|g| {
+            let filas = g
+                .ids
+                .iter()
+                .map(|id| {
+                    let dueno = estado.reglas.with_untracked(|r| {
+                        r.iter()
+                            .find(|x| &x.id == id)
+                            .map(|x| nombre_dueno(&personas, &x.dueno_id))
+                            .unwrap_or_default()
+                    });
+                    view! { <FilaRegla id=id.clone() dueno=dueno en_bandeja=en_bandeja aplicar=aplicar /> }
+                })
+                .collect_view();
+            view! {
+                <Tarjeta titulo=g.titulo.clone()>
+                    <div class="pila">{filas}</div>
+                </Tarjeta>
+            }
+        })
+        .collect_view();
+
     view! {
         <AppShell>
-            <Encabezado etiqueta="Permisos".to_string() titulo="Permisos".to_string() bajada="Qué comparte cada área".to_string() />
+            <Encabezado
+                etiqueta="Permisos".to_string()
+                titulo="Qué comparte cada área".to_string()
+                bajada="Celia propuso seis reglas. Tú ajustas el nivel, el dueño de cada dato dice sí y Amanita deja todo escrito."
+                    .to_string()
+            />
+            <Tarjeta titulo="Tu avance".to_string()>
+                <div class="pila">
+                    <div
+                        class="progreso"
+                        role="progressbar"
+                        aria-label="Reglas resueltas"
+                        aria-valuemin="0"
+                        aria-valuemax=total
+                        aria-valuenow=move || hechas.get()
+                    >
+                        <span style=move || format!("width: {}%", porcentaje(hechas.get(), total))></span>
+                    </div>
+                    <p class="texto-2">
+                        {move || format!("{} de {} reglas resueltas.", hechas.get(), total)}
+                    </p>
+                    <p class="texto" role="status" aria-live="polite">{move || aviso.get()}</p>
+                    <div>
+                        <Boton
+                            texto="Volver a empezar".to_string()
+                            variante=Variante::Fantasma
+                            al_hacer_clic=reiniciar
+                        />
+                    </div>
+                </div>
+            </Tarjeta>
+            <div class="dos-columnas">
+                <div class="pila">{tarjetas}</div>
+                <Tarjeta titulo="Lo que hizo cada honguito".to_string()>
+                    <p class="texto-2">
+                        "Amanita revisa cada lectura y la deja escrita aquí. Cambia cuando apruebas o cierras una regla."
+                    </p>
+                    <div role="list" aria-label="Registro de Amanita">
+                        <For
+                            each=move || registro.get()
+                            key=clave_auditoria
+                            children=|l| {
+                                view! {
+                                    <div class="fila subir" role="listitem">
+                                        <Avatar nombre=l.honguito.clone() agente=true tamano=TamanoAvatar::Pequeno />
+                                        <div class="fila-cuerpo">
+                                            <span class="fila-titulo">{format!("{} {}", l.honguito, l.que_hizo)}</span>
+                                            <span class="fila-sub">{format!("{} · {}", l.permiso, l.cuando)}</span>
+                                        </div>
+                                    </div>
+                                }
+                            }
+                        />
+                    </div>
+                </Tarjeta>
+            </div>
+            <Tarjeta>
+                <div class="pila">
+                    <h2 class="titulo-m">"Listo para tu primer día"</h2>
+                    <p class="texto-2">
+                        "Con estos permisos, Celia te muestra lo que tu equipo ya sabe. Puedes volver aquí cuando quieras."
+                    </p>
+                    {move || {
+                        let n = pendientes();
+                        (n != 0).then(|| view! { <Estado texto=texto_pendientes(n) tono=Tono::Atencion /> })
+                    }}
+                    <div>
+                        <Boton
+                            texto="Ver mi primer día".to_string()
+                            variante=Variante::Primario
+                            al_hacer_clic=al_siguiente
+                        />
+                    </div>
+                </div>
+            </Tarjeta>
         </AppShell>
+    }
+}
+
+/// Botón de una regla: igual que Boton, pero con un nombre accesible que dice de qué dato habla.
+#[component]
+fn BotonRegla(
+    texto: String,
+    aria: String,
+    variante: Variante,
+    al_hacer_clic: Callback<()>,
+) -> impl IntoView {
+    let clase = match variante {
+        Variante::Primario => "boton boton-primario",
+        Variante::Secundario => "boton boton-secundario",
+        Variante::Fantasma => "boton boton-fantasma",
+    };
+    view! {
+        <button type="button" class=clase aria-label=aria on:click=move |_| al_hacer_clic.run(())>
+            {texto}
+        </button>
+    }
+}
+
+/// Una regla: dato, por qué, nivel, estado y lo que se puede hacer ahora.
+#[component]
+fn FilaRegla(
+    id: String,
+    dueno: String,
+    en_bandeja: RwSignal<Vec<String>>,
+    aplicar: Callback<(String, Orden)>,
+) -> impl IntoView {
+    let estado = EstadoApp::usar();
+    let regla = {
+        let id = id.clone();
+        Memo::new(move |_| {
+            estado
+                .reglas
+                .with(|r| r.iter().find(|x| x.id == id).cloned())
+        })
+    };
+    let Some(inicial) = regla.get_untracked() else {
+        return ().into_any();
+    };
+    let linea = NodeRef::<html::P>::new();
+    let enfocar_linea = move || {
+        if let Some(el) = linea.get_untracked() {
+            let _ = el.focus();
+        }
+    };
+    let ordenar = {
+        let id = id.clone();
+        move |orden: Orden| {
+            aplicar.run((id.clone(), orden));
+            enfocar_linea();
+        }
+    };
+    let esta_en_bandeja = {
+        let id = id.clone();
+        Memo::new(move |_| en_bandeja.with(|v| v.contains(&id)))
+    };
+    let sofia_decide = inicial.dueno_id == ID_SOFIA;
+    let dato = inicial.dato.clone();
+    let area_a = nombre_area(inicial.a);
+
+    let segmentos = if nivel_editable(&id) {
+        let botones = [Nivel::Completo, Nivel::SoloResumen, Nivel::Nunca]
+            .into_iter()
+            .map(|n| {
+                let dato = dato.clone();
+                view! {
+                    <button
+                        type="button"
+                        style="min-height: 44px"
+                        aria-label=format!("{}: {}", dato, etiqueta_segmento(n))
+                        aria-pressed=move || {
+                            regla.get().is_some_and(|r| r.nivel == n).to_string()
+                        }
+                        disabled=move || {
+                            regla.get().is_none_or(|r| r.estado != EstadoRegla::Propuesta)
+                                || esta_en_bandeja.get()
+                        }
+                        on:click={
+                            let ordenar = ordenar.clone();
+                            move |_| ordenar(Orden::Nivel(n))
+                        }
+                    >
+                        {etiqueta_segmento(n)}
+                    </button>
+                }
+            })
+            .collect_view();
+        view! {
+            <div class="pila">
+                <span class="texto-3">{format!("Cuánto vería {area_a}")}</span>
+                <div class="segmentos" role="group" aria-label=format!("Nivel para {}", dato)>
+                    {botones}
+                </div>
+            </div>
+        }
+        .into_any()
+    } else {
+        view! { <Estado texto=texto_nivel(Nivel::Nunca).to_string() tono=Tono::Neutro /> }
+            .into_any()
+    };
+
+    let linea_estado = {
+        let dueno = dueno.clone();
+        move || {
+            let r = regla.get()?;
+            if esta_en_bandeja.get() {
+                return Some(
+                    view! { <Pensando texto=format!("{dueno} está mirando la propuesta") /> }
+                        .into_any(),
+                );
+            }
+            let (texto, tono) = match r.estado {
+                EstadoRegla::Propuesta => (
+                    format!(
+                        "Propuesta de Celia, falta el sí de {}",
+                        if sofia_decide { "Sofía" } else { &dueno }
+                    ),
+                    Tono::Neutro,
+                ),
+                EstadoRegla::Aprobada => (
+                    format!(
+                        "{} por {}",
+                        "Aprobada",
+                        if sofia_decide { "ti" } else { &dueno }
+                    ),
+                    Tono::Bien,
+                ),
+                EstadoRegla::Rechazada => ("Cerrada: no se comparte".to_string(), Tono::Atencion),
+            };
+            Some(view! { <Estado texto=texto tono=tono /> }.into_any())
+        }
+    };
+
+    let acciones = {
+        let dueno = dueno.clone();
+        let dato = dato.clone();
+        let ordenar = ordenar.clone();
+        move || {
+            let r = regla.get()?;
+            if esta_en_bandeja.get() {
+                return None;
+            }
+            let pedir_texto = if sofia_decide {
+                "Aprobar".to_string()
+            } else {
+                format!("Mandar a la Bandeja de {dueno}")
+            };
+            let pedir = {
+                let ordenar = ordenar.clone();
+                Callback::new(move |_| ordenar(Orden::PedirSi))
+            };
+            let cerrar = {
+                let ordenar = ordenar.clone();
+                Callback::new(move |_| ordenar(Orden::Cerrar))
+            };
+            let vista = match r.estado {
+                EstadoRegla::Propuesta => view! {
+                    <BotonRegla
+                        texto=pedir_texto.clone()
+                        aria=format!("{pedir_texto}: {dato}")
+                        variante=Variante::Secundario
+                        al_hacer_clic=pedir
+                    />
+                    <BotonRegla
+                        texto="Mejor no compartir".to_string()
+                        aria=format!("Mejor no compartir: {dato}")
+                        variante=Variante::Fantasma
+                        al_hacer_clic=cerrar
+                    />
+                }
+                .into_any(),
+                EstadoRegla::Aprobada => view! {
+                    <BotonRegla
+                        texto="Dejar de compartir".to_string()
+                        aria=format!("Dejar de compartir: {dato}")
+                        variante=Variante::Fantasma
+                        al_hacer_clic=cerrar
+                    />
+                }
+                .into_any(),
+                EstadoRegla::Rechazada => view! {
+                    <BotonRegla
+                        texto="Volver a pedirlo".to_string()
+                        aria=format!("Volver a pedirlo: {dato}")
+                        variante=Variante::Secundario
+                        al_hacer_clic=pedir
+                    />
+                }
+                .into_any(),
+            };
+            Some(vista)
+        }
+    };
+
+    view! {
+        <div class="tarjeta-plana pila">
+            <div class="fila-cuerpo">
+                <h3 class="titulo-s">{inicial.dato.clone()}</h3>
+                <p class="texto-2">{inicial.por_que.clone()}</p>
+            </div>
+            {segmentos}
+            <p class="texto" tabindex="-1" node_ref=linea>{linea_estado}</p>
+            <div class="fila-h">{acciones}</div>
+            <p class="texto-3">{format!("Decide {dueno}. Revisa {}.", inicial.revisa)}</p>
+        </div>
+    }
+    .into_any()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use memoria::corpus::andina;
+
+    fn id_de(reglas: &[ReglaCompartir], dato: &str) -> String {
+        reglas
+            .iter()
+            .find(|r| r.dato.contains(dato))
+            .expect("regla")
+            .id
+            .clone()
+    }
+
+    #[test]
+    fn agrupa_las_seis_reglas_en_tres_pares_de_areas() {
+        let g = grupos(&reglas_propuestas());
+        let titulos: Vec<&str> = g.iter().map(|x| x.titulo.as_str()).collect();
+        assert_eq!(
+            titulos,
+            [
+                "De Finanzas a Ventas",
+                "De Ventas a Marketing",
+                "De Personas a Ventas"
+            ]
+        );
+        assert_eq!(
+            g[0].ids,
+            [
+                "fin-ventas-cartera",
+                "fin-ventas-margenes",
+                "fin-ventas-nomina"
+            ]
+        );
+        assert_eq!(g.iter().map(|x| x.ids.len()).sum::<usize>(), 6);
+        assert!(grupos(&[]).is_empty());
+    }
+
+    #[test]
+    fn el_dueno_sale_del_corpus_y_cae_a_un_nombre_legible() {
+        let personas = andina().personas;
+        assert_eq!(nombre_dueno(&personas, "martin"), "Martín");
+        assert_eq!(nombre_dueno(&personas, "sofia"), "Sofía");
+        assert_eq!(nombre_dueno(&personas, "laura"), "Laura");
+        assert_eq!(nombre_dueno(&personas, "pedro"), "Pedro");
+        assert_eq!(nombre_dueno(&[], ""), "");
+    }
+
+    #[test]
+    fn cambiar_el_nivel_no_muta_y_toca_solo_esa_regla() {
+        let reglas = reglas_propuestas();
+        let copia = reglas.clone();
+        let id = id_de(&reglas, "Cartera");
+        let nuevas = con_nivel(&reglas, &id, Nivel::SoloResumen);
+        assert_eq!(reglas, copia);
+        assert_eq!(
+            nuevas.iter().find(|r| r.id == id).map(|r| r.nivel),
+            Some(Nivel::SoloResumen)
+        );
+        let iguales = nuevas
+            .iter()
+            .zip(&reglas)
+            .filter(|(n, _)| n.id != id)
+            .all(|(n, o)| n == o);
+        assert!(iguales);
+        assert_eq!(con_nivel(&reglas, "no-existe", Nivel::Nunca), reglas);
+    }
+
+    #[test]
+    fn solo_se_ajusta_el_nivel_de_lo_que_no_nace_cerrado() {
+        assert!(nivel_editable("fin-ventas-cartera"));
+        assert!(nivel_editable("per-ventas-manual"));
+        assert!(!nivel_editable("fin-ventas-nomina"));
+        assert!(!nivel_editable("per-ventas-salarios"));
+        assert!(!nivel_editable("no-existe"));
+    }
+
+    #[test]
+    fn textos_de_nivel_en_espanol_natural_y_sin_rayas_largas() {
+        for n in [Nivel::Completo, Nivel::SoloResumen, Nivel::Nunca] {
+            for t in [texto_nivel(n), etiqueta_segmento(n)] {
+                assert!(!t.is_empty() && !t.contains('\u{2014}'));
+            }
+        }
+        assert_eq!(tono_nivel(Nivel::Completo), Tono::Bien);
+        assert_eq!(tono_nivel(Nivel::SoloResumen), Tono::Atencion);
+        assert_eq!(tono_nivel(Nivel::Nunca), Tono::Neutro);
+    }
+
+    #[test]
+    fn cuenta_las_reglas_resueltas_y_el_porcentaje() {
+        let reglas = reglas_propuestas();
+        assert_eq!(resueltas(&reglas), 0);
+        let dos = rechazar(&aprobar(&reglas, "fin-ventas-cartera"), "fin-ventas-nomina");
+        assert_eq!(resueltas(&dos), 2);
+        assert_eq!(porcentaje(2, 6), 33);
+        assert_eq!(porcentaje(6, 6), 100);
+        assert_eq!(porcentaje(0, 0), 0);
+    }
+
+    #[test]
+    fn los_pendientes_se_dicen_en_singular_y_plural() {
+        assert!(texto_pendientes(1).starts_with("Queda 1 regla sin resolver."));
+        assert!(texto_pendientes(4).starts_with("Quedan 4 reglas sin resolver."));
+    }
+
+    #[test]
+    fn la_bandeja_no_repite_ids_ni_muta() {
+        let uno = con_id(&[], "a");
+        let dos = con_id(&uno, "a");
+        assert_eq!(dos, ["a"]);
+        let tres = con_id(&dos, "b");
+        assert_eq!(tres, ["a", "b"]);
+        assert_eq!(uno, ["a"]);
+        assert_eq!(sin_id(&tres, "a"), ["b"]);
+    }
+
+    #[test]
+    fn avisos_dicen_quien_dio_el_si() {
+        assert_eq!(
+            aviso_aprobada("Martín", "Cartera por cliente", false),
+            "Martín dijo que sí a «Cartera por cliente». Amanita lo anotó en el registro."
+        );
+        assert!(aviso_aprobada("Sofía", "Clientes y segmentos", true).starts_with("Aprobaste"));
+        assert_eq!(
+            aviso_cerrada("Nómina", Area::Ventas),
+            "Quedó cerrado: «Nómina» no se comparte con Ventas."
+        );
+    }
+
+    #[test]
+    fn el_registro_cambia_al_aprobar_y_la_clave_es_estable() {
+        let reglas = reglas_propuestas();
+        let antes = registro_auditoria(&reglas);
+        let despues = registro_auditoria(&aprobar(&reglas, "fin-ventas-cartera"));
+        let claves: Vec<String> = despues.iter().map(clave_auditoria).collect();
+        assert!(despues.len() > antes.len());
+        assert!(antes.iter().all(|l| claves.contains(&clave_auditoria(l))));
+        let mut unicas = claves.clone();
+        unicas.sort();
+        unicas.dedup();
+        assert_eq!(unicas.len(), claves.len());
     }
 }

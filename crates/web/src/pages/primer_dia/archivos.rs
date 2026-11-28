@@ -1,0 +1,318 @@
+//! "Lo que se guardó en tu cerebro": los archivos markdown del onboarding, cada uno con su
+//! para qué sirve y un visor legible (lectura o archivo tal cual).
+
+use leptos::prelude::*;
+use memoria::cerebro::archivos_onboarding;
+use memoria::fecha::HOY;
+use memoria::model::ArchivoCerebro;
+
+use super::fuentes_efectivas;
+use super::markdown::{Bloque, Lectura, Trozo, leer};
+use crate::estado::{EstadoApp, RespuestaEntrevista};
+
+/// El primero que se abre solo: el que Claude carga al empezar cada sesión.
+const ARCHIVO_INICIAL: &str = "CLAUDE.md";
+const ALTO_VISOR: &str = "max-height: 420px; overflow-y: auto";
+
+/// Las respuestas de la entrevista como las pide cerebro: (número de pregunta, texto).
+fn a_respuestas(respuestas: &[RespuestaEntrevista]) -> Vec<(u8, String)> {
+    respuestas
+        .iter()
+        .map(|r| (r.pregunta, r.texto.clone()))
+        .collect()
+}
+
+/// Id seguro para aria-controls: solo letras y números ASCII, lo demás pasa a guion.
+fn id_panel(ruta: &str) -> String {
+    let limpio: String = ruta
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("archivo-{limpio}")
+}
+
+fn texto_boton(abierto: bool) -> &'static str {
+    if abierto { "Cerrar" } else { "Ver" }
+}
+
+#[component]
+pub fn SeccionArchivos() -> impl IntoView {
+    let estado = EstadoApp::usar();
+    let archivos = Memo::new(move |_| {
+        let respuestas = estado.respuestas.with(|r| a_respuestas(r));
+        let fuentes = estado.fuentes_conectadas.with(|f| fuentes_efectivas(f));
+        estado.reglas.with(|reglas| {
+            estado
+                .corpus
+                .with_value(|c| archivos_onboarding(c, &respuestas, &fuentes, reglas, HOY))
+        })
+    });
+    let abierto = RwSignal::new(Some(ARCHIVO_INICIAL.to_string()));
+
+    view! {
+        <section class="pila" aria-labelledby="titulo-archivos">
+            <h2 class="titulo-l" id="titulo-archivos">"Lo que se guardó en tu cerebro"</h2>
+            <div class="tarjeta subir">
+                <p class="texto">
+                    "Son archivos de texto en formato markdown. Cualquier IA, como AI Brain Starter, puede leerlos."
+                </p>
+                <p class="texto-3">
+                    {move || format!("{} archivos. Se actualizan con tus permisos y tus respuestas.", archivos.with(Vec::len))}
+                </p>
+                <Show
+                    when=move || !archivos.with(Vec::is_empty)
+                    fallback=|| {
+                        view! {
+                            <p class="texto-2">
+                                "Todavía no se guardó nada. Termina la entrevista y Celia deja aquí tus archivos."
+                            </p>
+                        }
+                    }
+                >
+                    <div role="list" aria-label="Archivos de tu cerebro">
+                        <For
+                            each=move || archivos.get()
+                            key=|a| a.ruta.clone()
+                            children=move |a| view! { <FilaArchivo ruta=a.ruta archivos=archivos abierto=abierto /> }
+                        />
+                    </div>
+                </Show>
+            </div>
+        </section>
+    }
+}
+
+/// Una fila por archivo: ruta, para qué sirve y el botón que despliega el visor debajo.
+#[component]
+fn FilaArchivo(
+    ruta: String,
+    archivos: Memo<Vec<ArchivoCerebro>>,
+    abierto: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let actual = {
+        let ruta = ruta.clone();
+        move || archivos.with(|l| l.iter().find(|a| a.ruta == ruta).cloned())
+    };
+    let esta_abierto = {
+        let ruta = ruta.clone();
+        Memo::new(move |_| abierto.with(|a| a.as_deref() == Some(ruta.as_str())))
+    };
+    let alternar = {
+        let ruta = ruta.clone();
+        move |_| {
+            let nuevo = (!esta_abierto.get_untracked()).then(|| ruta.clone());
+            abierto.set(nuevo);
+        }
+    };
+    let id = id_panel(&ruta);
+    let para_que = {
+        let actual = actual.clone();
+        move || actual().map(|a| a.para_que).unwrap_or_default()
+    };
+    view! {
+        <div role="listitem">
+            <div class="fila">
+                <div class="fila-cuerpo">
+                    <span class="fila-titulo mono" style="overflow-wrap: anywhere">{ruta.clone()}</span>
+                    <span class="fila-sub">{para_que}</span>
+                </div>
+                <button
+                    type="button"
+                    class="boton boton-secundario"
+                    aria-expanded=move || esta_abierto.get().to_string()
+                    aria-controls=id.clone()
+                    aria-label=move || format!("{} {}", texto_boton(esta_abierto.get()), ruta.clone())
+                    on:click=alternar
+                >
+                    {move || texto_boton(esta_abierto.get())}
+                </button>
+            </div>
+            <div id=id>
+                <Show when=move || esta_abierto.get()>
+                    {
+                        let actual = actual.clone();
+                        move || actual().map(|a| view! { <Visor archivo=a /> })
+                    }
+                </Show>
+            </div>
+        </div>
+    }
+}
+
+/// El panel legible de un archivo: modo lectura (markdown ya interpretado) o archivo tal cual.
+#[component]
+fn Visor(archivo: ArchivoCerebro) -> impl IntoView {
+    let crudo = RwSignal::new(false);
+    let lectura = leer(&archivo.contenido);
+    let contenido = archivo.contenido.clone();
+    let nombre = format!("Contenido de {}", archivo.ruta);
+    let modo = move |texto: &'static str, es_crudo: bool| {
+        view! {
+            <button
+                type="button"
+                style="min-height: 44px"
+                aria-pressed=move || (crudo.get() == es_crudo).to_string()
+                on:click=move |_| crudo.set(es_crudo)
+            >
+                {texto}
+            </button>
+        }
+    };
+    view! {
+        <div class="tarjeta-plana pila" style="margin: 4px 0 12px">
+            <div class="segmentos" role="group" aria-label="Cómo ver el archivo" style="align-self: flex-start">
+                {modo("Lectura", false)}
+                {modo("Archivo", true)}
+            </div>
+            <div style=ALTO_VISOR tabindex="0" role="region" aria-label=nombre>
+                {move || {
+                    if crudo.get() {
+                        view! { <pre class="borrador mono" style="margin: 0; overflow-wrap: anywhere">{contenido.clone()}</pre> }
+                            .into_any()
+                    } else {
+                        vista_lectura(lectura.clone()).into_any()
+                    }
+                }}
+            </div>
+        </div>
+    }
+}
+
+fn vista_lectura(l: Lectura) -> impl IntoView {
+    let datos = l.datos.map(|d| {
+        view! {
+            <details>
+                <summary class="texto-2" style="min-height: 44px; display: flex; align-items: center; cursor: pointer">
+                    "Datos del archivo (los lee la IA)"
+                </summary>
+                <pre class="borrador mono" style="margin: 0 0 8px; overflow-wrap: anywhere">{d}</pre>
+            </details>
+        }
+    });
+    view! {
+        <div class="pila">
+            {datos}
+            {l.bloques.into_iter().map(vista_bloque).collect_view()}
+        </div>
+    }
+}
+
+fn vista_trozos(trozos: Vec<Trozo>) -> impl IntoView {
+    trozos
+        .into_iter()
+        .map(|t| match t {
+            Trozo::Texto(s) => s.into_any(),
+            Trozo::Negrita(s) => view! { <strong>{s}</strong> }.into_any(),
+            Trozo::Cursiva(s) => view! { <em>{s}</em> }.into_any(),
+            Trozo::Enlace(s) => {
+                view! { <span class="mono" style="color: var(--acento)">{s}</span> }.into_any()
+            }
+        })
+        .collect_view()
+}
+
+fn vista_bloque(b: Bloque) -> AnyView {
+    match b {
+        Bloque::Titulo { nivel: 1, texto } => {
+            view! { <h4 class="titulo-m">{vista_trozos(texto)}</h4> }.into_any()
+        }
+        Bloque::Titulo { nivel: 2, texto } => {
+            view! { <h5 class="titulo-s">{vista_trozos(texto)}</h5> }.into_any()
+        }
+        Bloque::Titulo { texto, .. } => {
+            view! { <h6 class="etiqueta">{vista_trozos(texto)}</h6> }.into_any()
+        }
+        Bloque::Parrafo(texto) => view! { <p class="texto">{vista_trozos(texto)}</p> }.into_any(),
+        Bloque::Linea => view! { <hr class="separador" /> }.into_any(),
+        Bloque::Lista { ordenada, items } => {
+            let filas = items
+                .into_iter()
+                .map(|i| view! { <li>{vista_trozos(i)}</li> })
+                .collect_view();
+            let estilo =
+                "margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px";
+            if ordenada {
+                view! { <ol style=estilo>{filas}</ol> }.into_any()
+            } else {
+                view! { <ul style=estilo>{filas}</ul> }.into_any()
+            }
+        }
+        Bloque::Tabla { cabecera, filas } => vista_tabla(cabecera, filas),
+    }
+}
+
+fn vista_tabla(cabecera: Vec<Vec<Trozo>>, filas: Vec<Vec<Vec<Trozo>>>) -> AnyView {
+    let celda = "text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--linea)";
+    let encabezados = cabecera
+        .into_iter()
+        .map(|c| view! { <th style=celda>{vista_trozos(c)}</th> })
+        .collect_view();
+    let cuerpo = filas
+        .into_iter()
+        .map(|fila| {
+            let celdas = fila
+                .into_iter()
+                .map(|c| view! { <td style=celda>{vista_trozos(c)}</td> })
+                .collect_view();
+            view! { <tr>{celdas}</tr> }
+        })
+        .collect_view();
+    view! {
+        <div style="overflow-x: auto">
+            <table style="border-collapse: collapse; width: 100%; font-size: 13.5px">
+                <thead>
+                    <tr>{encabezados}</tr>
+                </thead>
+                <tbody>{cuerpo}</tbody>
+            </table>
+        </div>
+    }
+    .into_any()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn las_respuestas_pasan_a_pares_numero_texto() {
+        let r = vec![
+            RespuestaEntrevista {
+                pregunta: 1,
+                texto: "precios".to_string(),
+            },
+            RespuestaEntrevista {
+                pregunta: 4,
+                texto: "visitas".to_string(),
+            },
+        ];
+        assert_eq!(
+            a_respuestas(&r),
+            vec![(1, "precios".to_string()), (4, "visitas".to_string())]
+        );
+        assert!(a_respuestas(&[]).is_empty());
+    }
+
+    #[test]
+    fn el_id_del_panel_es_ascii_y_distinto_por_archivo() {
+        assert_eq!(id_panel("CLAUDE.md"), "archivo-CLAUDE-md");
+        assert_eq!(id_panel("CRM/Paula Ríos.md"), "archivo-CRM-Paula-R-os-md");
+        let rutas = [
+            "CLAUDE.md",
+            "Home/About Me.md",
+            "CRM/Martín.md",
+            "CRM/Martín Rey.md",
+            "Mapa/Dónde vive cada cosa.md",
+        ];
+        let mut ids: Vec<String> = rutas.iter().map(|r| id_panel(r)).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), rutas.len());
+    }
+
+    #[test]
+    fn el_boton_dice_ver_o_cerrar() {
+        assert_eq!(texto_boton(false), "Ver");
+        assert_eq!(texto_boton(true), "Cerrar");
+    }
+}
