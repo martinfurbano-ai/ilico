@@ -1,0 +1,7 @@
+//! Logica pura y datos ficticios de Andina Alimentos. Sin Leptos, con tests nativos.
+
+pub mod corpus;
+pub mod fecha;
+pub mod model;
+pub mod motor;
+pub mod permisos;
