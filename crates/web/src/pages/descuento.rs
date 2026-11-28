@@ -304,13 +304,17 @@ fn ids_vigilados(pedido: Option<&Accion>, mensaje: Option<&Accion>) -> Vec<Strin
         .collect()
 }
 
-/// A dónde va el foco cuando alguna acción deja de estar pendiente (se mandó o se descartó): al
-/// título de "Lo que sigue", porque el botón que lo tenía se desmonta. Deshacer no lo mueve.
+/// A dónde va el foco cuando una acción cambia de estado: al título de "Lo que sigue", porque el
+/// botón que lo tenía se desmonta. Pasa al mandar o descartar (el botón del pedido se va) y al
+/// deshacer un descarte (se va "Deshacer" y el pedido vuelve). Sin cambio, no se mueve.
 fn foco_tras_revision(antes: &[Revision], ahora: &[Revision]) -> Option<&'static str> {
     antes
         .iter()
         .zip(ahora)
-        .any(|(a, b)| debe_mover_foco(*a == Revision::Pendiente, *b == Revision::Pendiente))
+        .any(|(a, b)| {
+            debe_mover_foco(*a == Revision::Pendiente, *b == Revision::Pendiente)
+                || (*a == Revision::Descartada && *b == Revision::Pendiente)
+        })
         .then_some(ID_LO_QUE_SIGUE)
 }
 
@@ -938,7 +942,7 @@ fn CarteraBloqueada(nombre: String, pedido_id: Option<String>) -> impl IntoView 
         <Tarjeta titulo=format!("Todavía no veo la cartera de {nombre}")>
             {move || {
                 if esperando() {
-                    return view! { <Pensando texto=AVISO_ESPERA.to_string() /> }.into_any();
+                    return view! { <Pensando texto=AVISO_ESPERA.to_string() mudo=true /> }.into_any();
                 }
                 let t = texto();
                 let clase = if t.permisos_primario {
@@ -1830,11 +1834,39 @@ mod pruebas {
             foco_tras_revision(&[Aprobada, Pendiente], &[Aprobada, Descartada]),
             Some(ID_LO_QUE_SIGUE)
         );
-        // Sin cambio, o al deshacer, el foco no se toca.
+        // Sin cambio, el foco no se toca.
         assert_eq!(foco_tras_revision(&[Pendiente], &[Pendiente]), None);
-        assert_eq!(foco_tras_revision(&[Descartada], &[Pendiente]), None);
         assert_eq!(foco_tras_revision(&[Aprobada], &[Aprobada]), None);
         assert_eq!(foco_tras_revision(&[], &[]), None);
+    }
+
+    #[test]
+    fn al_deshacer_un_descarte_el_foco_vuelve_a_lo_que_sigue() {
+        use Revision::{Aprobada, Descartada, Pendiente};
+        // El botón Deshacer se desmonta al restituir el pedido: el foco no puede caer en BODY.
+        assert_eq!(
+            foco_tras_revision(&[Descartada], &[Pendiente]),
+            Some(ID_LO_QUE_SIGUE)
+        );
+        assert_eq!(
+            foco_tras_revision(&[Aprobada, Descartada], &[Aprobada, Pendiente]),
+            Some(ID_LO_QUE_SIGUE)
+        );
+        // Una acción aprobada no se deshace: no hay evento que enfocar.
+        assert_eq!(foco_tras_revision(&[Aprobada], &[Pendiente]), None);
+    }
+
+    #[test]
+    fn la_espera_de_martin_no_compite_con_la_caja_de_la_bandeja() {
+        // El aviso de espera y "Quedó en la Bandeja" salen a la vez al mandar sin cartera:
+        // solo uno puede ser región viva.
+        let fuente = include_str!("descuento.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        let linea = sin_pruebas
+            .lines()
+            .find(|l| l.contains("<Pensando texto=AVISO_ESPERA"))
+            .expect("el aviso de espera sigue en la tarjeta de cartera cerrada");
+        assert!(linea.contains("mudo"), "{linea}");
     }
 
     #[test]

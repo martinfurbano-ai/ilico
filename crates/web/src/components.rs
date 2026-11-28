@@ -468,6 +468,24 @@ fn palabras_con_inicio(texto: &str) -> Vec<(usize, String)> {
 /// Signos que marcan una pausa entre lo que la ubicación ya dijo y lo nuevo del detalle.
 const PAUSAS: [char; 9] = [',', ';', ':', '(', ')', '·', '.', '!', '?'];
 
+/// Si entre dos posiciones del texto hay una pausa. El punto o la coma entre dos cifras ("12.480",
+/// "3,5") son parte del número, no una pausa.
+fn hay_pausa(texto: &str, desde: usize, hasta: usize) -> bool {
+    texto[desde..hasta].char_indices().any(|(i, c)| {
+        let pos = desde + i;
+        let entre_cifras = matches!(c, '.' | ',')
+            && texto[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|a| a.is_ascii_digit())
+            && texto[pos + c.len_utf8()..]
+                .chars()
+                .next()
+                .is_some_and(|d| d.is_ascii_digit());
+        PAUSAS.contains(&c) && !entre_cifras
+    })
+}
+
 fn es_vacia(palabra: &str) -> bool {
     PALABRAS_VACIAS.contains(&palabra)
 }
@@ -508,8 +526,7 @@ fn detalle_visible(ubicacion: &str, detalle: &str) -> Option<String> {
         .rev()
         .find(|(_, p)| !es_vacia(p))
         .map_or(0, |(i, _)| *i);
-    let entre = &detalle[ultima_dicha..siguiente];
-    if !entre.chars().any(|c| PAUSAS.contains(&c)) {
+    if !hay_pausa(detalle, ultima_dicha, siguiente) {
         return Some(completo);
     }
     Some(detalle[siguiente..].trim().to_string())
@@ -523,8 +540,16 @@ fn rol_de_pensando(mudo: bool) -> Option<&'static str> {
 /// Brillo blanco (parte de 0 a 1) de la última regla `.boton-primario { box-shadow: inset ...`.
 #[cfg(test)]
 fn brillo_de_css(css: &str) -> Option<f32> {
-    const MARCA: &str = ".boton-primario { box-shadow: inset 0 1px 0 rgb(255 255 255 / ";
-    let resto = &css[css.rfind(MARCA)? + MARCA.len()..];
+    brillo_tras(
+        css,
+        ".boton-primario { box-shadow: inset 0 1px 0 rgb(255 255 255 / ",
+    )
+}
+
+/// El número que sigue a la última aparición de `marca` en el CSS.
+#[cfg(test)]
+fn brillo_tras(css: &str, marca: &str) -> Option<f32> {
+    let resto = &css[css.rfind(marca)? + marca.len()..];
     let numero: String = resto
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.')
@@ -1135,6 +1160,28 @@ mod pruebas {
     }
 
     #[test]
+    fn detalle_visible_no_corta_cifras_con_punto_o_coma() {
+        use super::detalle_visible;
+        assert_eq!(
+            detalle_visible("Precio 3", "Precio 3.5 kg"),
+            Some("Precio 3.5 kg".to_string())
+        );
+        assert_eq!(
+            detalle_visible("Gmail 12", "Gmail 12.480 correos"),
+            Some("Gmail 12.480 correos".to_string())
+        );
+        assert_eq!(
+            detalle_visible("Precio 3", "Precio 3,5 kg"),
+            Some("Precio 3,5 kg".to_string())
+        );
+        // Una coma de verdad sí es pausa, aunque lo que siga sea un número.
+        assert_eq!(
+            detalle_visible("Llamada con Paula Ríos", "Paula Ríos, 14"),
+            Some("14".to_string())
+        );
+    }
+
+    #[test]
     fn detalle_visible_funciona_con_unicode() {
         use super::detalle_visible;
         assert_eq!(
@@ -1152,6 +1199,17 @@ mod pruebas {
         assert!(
             (en_css - memoria::tema::BRILLO_BOTON).abs() < 1e-6,
             "CSS {en_css}, tema {}",
+            memoria::tema::BRILLO_BOTON
+        );
+        // El hover usa el mismo brillo: el contraste del texto se calcula con ese valor.
+        let al_pasar = super::brillo_tras(
+            css,
+            ".boton-primario:hover { box-shadow: inset 0 1px 0 rgb(255 255 255 / ",
+        )
+        .expect("la ultima regla .boton-primario:hover con brillo inset");
+        assert!(
+            (al_pasar - memoria::tema::BRILLO_BOTON).abs() < 1e-6,
+            "CSS hover {al_pasar}, tema {}",
             memoria::tema::BRILLO_BOTON
         );
     }

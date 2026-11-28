@@ -242,6 +242,8 @@ const PREFIJO_PEDIDO_A_MARTIN: &str = "acc-pedido-martin-";
 /// Dónde se revisa el pedido a Martín por la cartera cerrada, y cómo se llama el enlace.
 const RUTA_DESCUENTO: &str = "/descuento";
 const TEXTO_ENLACE_PEDIDO: &str = "Ver el pedido en Descuentos";
+/// Lo que se lee en el botón; el nombre completo de arriba va en aria-label.
+const TEXTO_VISIBLE_ENLACE_PEDIDO: &str = "Ver pedido";
 
 fn es_pedido_a_martin(accion: &Accion) -> bool {
     accion.id.starts_with(PREFIJO_PEDIDO_A_MARTIN)
@@ -513,8 +515,9 @@ pub fn FilaAccion(
                     if destacada.get() { "boton boton-primario" } else { "boton boton-secundario" }
                 }
                 href=RUTA_DESCUENTO
+                aria-label=TEXTO_ENLACE_PEDIDO
             >
-                {TEXTO_ENLACE_PEDIDO}
+                {TEXTO_VISIBLE_ENLACE_PEDIDO}
             </a>
         }
         .into_any(),
@@ -808,6 +811,10 @@ mod tests {
         assert_eq!(enlace_de_pedido(&otro, &propuestas), None);
         assert_eq!(TEXTO_ENLACE_PEDIDO, "Ver el pedido en Descuentos");
         assert!(!TEXTO_ENLACE_PEDIDO.contains('\u{2014}'));
+        // En el teléfono la fila tiene poco ancho: el texto visible es tan corto como los "Ver" de
+        // las otras filas y el nombre completo va en aria-label.
+        assert_eq!(TEXTO_VISIBLE_ENLACE_PEDIDO, "Ver pedido");
+        assert!(TEXTO_VISIBLE_ENLACE_PEDIDO.chars().count() <= 12);
     }
 
     /// Las reglas con la cartera de Finanzas ya aprobada por Martín.

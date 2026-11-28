@@ -458,7 +458,7 @@ pub(super) fn pregunta(indice: usize, gente: &[String]) -> Pregunta {
             etiqueta: "Tus fuentes",
             titulo: "Laura ya conectó esto. ¿Qué usas tú?",
             ayuda: "Deja encendido lo que usas. Zoom sigue sin conectar.",
-            libre: "Algo más que uses, por ejemplo una hoja de cálculo",
+            libre: "Otra herramienta que uses",
             pensando: "Celia confirma tus fuentes",
             entrada: Entrada::Fuentes,
             ..base
@@ -886,6 +886,14 @@ mod tests {
         );
         assert!(!todas[1].bajar, "los nombres propios no bajan la inicial");
         assert!(todas[0].opciones.len() >= 4 && todas[3].opciones.len() >= 4);
+    }
+
+    #[test]
+    fn el_campo_libre_de_fuentes_cabe_en_un_telefono_de_390_px() {
+        // El placeholder largo se cortaba con puntos suspensivos en 390 px.
+        let p = pregunta(2, &gente_de_prueba());
+        assert_eq!(p.libre, "Otra herramienta que uses");
+        assert!(p.libre.chars().count() <= 30, "{}", p.libre);
     }
 
     #[test]
