@@ -138,14 +138,20 @@ fn alerta_vigente(alerta: bool, texto: &str) -> bool {
     alerta && texto.trim().is_empty()
 }
 
-/// Qué queda escrito en el campo cuando cambia la pregunta de la URL. Tras enviar desde el
-/// formulario el campo queda vacío; si se llega por un enlace o una sugerencia, se rellena.
-fn texto_del_campo(pregunta: &str, enviada_desde_formulario: bool) -> String {
-    if enviada_desde_formulario {
-        String::new()
-    } else {
-        pregunta.to_string()
+/// Qué queda escrito en el campo cuando cambia la pregunta de la URL: nada. La pregunta ya está
+/// en el hilo, venga del formulario, de una sugerencia o de la barra de arriba.
+fn campo_tras_preguntar() -> String {
+    String::new()
+}
+
+/// La ayuda bajo el formulario. Con la alerta activa (Enter o toque con el campo vacío) siempre
+/// sale. Sin alerta, solo con el campo vacío y la pantalla en reposo: bajo una pregunta o una
+/// respuesta el campo vacío es lo normal y la ayuda parecería un error.
+fn ayuda_a_mostrar(texto: &str, alerta: bool, en_reposo: bool) -> Option<&'static str> {
+    if alerta_vigente(alerta, texto) || en_reposo {
+        return ayuda_campo_vacio(texto);
     }
+    None
 }
 
 /// Frase con la que el motor manda a Permisos cuando falta el sí de otra área.
@@ -316,8 +322,6 @@ pub fn Preguntale() -> impl IntoView {
     let derivada = RwSignal::new(false);
     // La ayuda se resalta si se intentó enviar con el campo vacío.
     let alerta = RwSignal::new(false);
-    // Marca que la pregunta en curso salió del formulario: el campo se queda vacío.
-    let desde_formulario = StoredValue::new(false);
     let campo_ref = NodeRef::<html::Input>::new();
     let todas = sugerencias(motor::preguntas_sugeridas());
 
@@ -327,14 +331,12 @@ pub fn Preguntale() -> impl IntoView {
         reintento.track();
         derivada.set(false);
         ap.aviso.set(None);
-        let enviada = desde_formulario.get_value();
-        desde_formulario.set_value(false);
         let Some(pregunta) = consulta.get() else {
             texto.set(String::new());
             fase.set(Fase::Reposo);
             return;
         };
-        texto.set(texto_del_campo(&pregunta, enviada));
+        texto.set(campo_tras_preguntar());
         fase.set(Fase::Pensando(pregunta.clone()));
         let listo = set_timeout_with_handle(
             move || {
@@ -370,8 +372,7 @@ pub fn Preguntale() -> impl IntoView {
             return;
         };
         alerta.set(false);
-        desde_formulario.set_value(true);
-        texto.set(String::new());
+        texto.set(campo_tras_preguntar());
         preguntar.run(pregunta);
         if let Some(campo) = campo_ref.get_untracked() {
             let _ = campo.focus();
@@ -385,6 +386,9 @@ pub fn Preguntale() -> impl IntoView {
         }
     };
     let vacio = Signal::derive(move || texto.with(|t| t.trim().is_empty()));
+    let en_reposo = Signal::derive(move || matches!(fase.get(), Fase::Reposo));
+    let ayuda =
+        Signal::derive(move || texto.with(|t| ayuda_a_mostrar(t, alerta.get(), en_reposo.get())));
     let ocupado = move || matches!(fase.get(), Fase::Pensando(_)).then_some("true");
 
     let contenido = {
@@ -445,7 +449,7 @@ pub fn Preguntale() -> impl IntoView {
                     autocomplete="off"
                     enterkeyhint="send"
                     aria-label="Tu pregunta"
-                    aria-describedby=move || vacio.get().then_some("ayuda-pregunta")
+                    aria-describedby=move || ayuda.get().map(|_| "ayuda-pregunta")
                     placeholder="Escribe tu pregunta"
                     node_ref=campo_ref
                     prop:value=move || texto.get()
@@ -455,14 +459,19 @@ pub fn Preguntale() -> impl IntoView {
                     }
                     on:keydown=al_teclear
                 />
-                <button type="submit" class="boton boton-primario" disabled=move || vacio.get()>
+                // aria-disabled en vez de disabled: en táctil un botón apagado no recibe el toque y no avisa.
+                <button
+                    type="submit"
+                    class="boton boton-primario"
+                    aria-disabled=move || vacio.get().then_some("true")
+                >
                     "Preguntar"
                 </button>
             </form>
             {move || {
                 let clase = clase_ayuda(texto.with(|t| alerta_vigente(alerta.get(), t)));
-                texto
-                    .with(|t| ayuda_campo_vacio(t))
+                ayuda
+                    .get()
                     .map(|a| view! { <p class=clase id="ayuda-pregunta">{a}</p> })
             }}
             <div class="pila" aria-live="polite" aria-busy=ocupado>
@@ -717,11 +726,33 @@ mod pruebas_a22 {
     }
 
     #[test]
-    fn tras_enviar_el_campo_queda_vacio_y_al_llegar_por_enlace_se_rellena() {
-        assert_eq!(texto_del_campo("¿Cómo va Hotel Casa Verde?", true), "");
+    fn tras_cualquier_pregunta_el_campo_queda_vacio() {
+        // La pregunta ya está en el hilo: ni el formulario, ni una sugerencia, ni la barra de
+        // arriba dejan el texto repetido dentro del campo.
+        assert_eq!(campo_tras_preguntar(), "");
+    }
+
+    #[test]
+    fn la_ayuda_sale_en_reposo_con_el_campo_vacio_y_no_bajo_una_respuesta() {
+        let ayuda = Some("Escribe tu pregunta para preguntar.");
+        // Pantalla recién abierta: campo vacío y nada en pantalla.
+        assert_eq!(ayuda_a_mostrar("", false, true), ayuda);
+        // Ya hay una pregunta o una respuesta: el campo vacío es normal, no se avisa.
+        assert_eq!(ayuda_a_mostrar("", false, false), None);
+        // Con el campo escrito nunca hay ayuda.
+        assert_eq!(ayuda_a_mostrar("hola", false, true), None);
+        assert_eq!(ayuda_a_mostrar("hola", true, false), None);
+    }
+
+    #[test]
+    fn la_alerta_muestra_la_ayuda_aunque_haya_respuesta_en_pantalla() {
         assert_eq!(
-            texto_del_campo("¿Cómo va Hotel Casa Verde?", false),
-            "¿Cómo va Hotel Casa Verde?"
+            ayuda_a_mostrar("", true, false),
+            Some("Escribe tu pregunta para preguntar.")
+        );
+        assert_eq!(
+            ayuda_a_mostrar("   ", true, true),
+            Some("Escribe tu pregunta para preguntar.")
         );
     }
 }

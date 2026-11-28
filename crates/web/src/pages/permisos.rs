@@ -352,6 +352,12 @@ fn boton_descuento_en_regla(
     boton_descuento(desde, reglas)
 }
 
+/// El aviso de arriba (con el botón a Descuento) solo importa al aprobar la cartera: con las demás
+/// reglas la vista se queda donde está y el estado dentro de la tarjeta basta.
+fn debe_desplazar_al_aviso(regla_id: &str) -> bool {
+    regla_id == ID_REGLA_CARTERA
+}
+
 /// Id de la primera regla de la primera tarjeta: a donde lleva "Empezar por ...".
 fn primera_regla_id(grupos: &[Grupo]) -> Option<&str> {
     grupos
@@ -427,6 +433,7 @@ pub fn Permisos() -> impl IntoView {
                     en_bandeja.update(|v| *v = con_id(v, &id));
                     aviso.set(format!("Mandado a la Bandeja de {dueno}."));
                     let pedida_en = generacion.get_untracked();
+                    let al_aviso = debe_desplazar_al_aviso(&id);
                     set_timeout(
                         move || {
                             let nuevas = generacion.try_get_untracked().and_then(|actual| {
@@ -445,6 +452,9 @@ pub fn Permisos() -> impl IntoView {
                             let _ = aviso.try_set(aviso_aprobada(&dueno, &regla.dato, false));
                             // El aviso y el botón a Descuento están arriba: se lleva la vista a ellos
                             // cuando ya se pintaron.
+                            if !al_aviso {
+                                return;
+                            }
                             set_timeout(
                                 move || {
                                     if let Some(Some(el)) = bloque_aviso.try_get_untracked() {
@@ -1225,6 +1235,14 @@ mod pruebas {
         unicas.sort();
         unicas.dedup();
         assert_eq!(unicas.len(), claves.len());
+    }
+
+    #[test]
+    fn solo_la_regla_de_cartera_lleva_la_vista_al_aviso() {
+        assert!(debe_desplazar_al_aviso("fin-ventas-cartera"));
+        assert!(!debe_desplazar_al_aviso("fin-ventas-nomina"));
+        assert!(!debe_desplazar_al_aviso("rrhh-manual"));
+        assert!(!debe_desplazar_al_aviso(""));
     }
 
     #[test]

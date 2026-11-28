@@ -17,8 +17,8 @@ use memoria::motor::evaluar_descuento;
 use memoria::permisos::nivel_para;
 
 use super::enfriandose::{
-    AccionRevisable, canal_texto, clase_tono, dias_texto, legible, pct_texto, pesos, sin_correo,
-    usar_listo,
+    AccionRevisable, Revision, canal_texto, clase_tono, dias_texto, legible, pct_texto, pesos,
+    revision_de, sin_correo, usar_listo,
 };
 use super::visita::Puntos;
 use crate::components::{
@@ -167,6 +167,25 @@ fn acciones_de(
         Some(b) if b.tipo == TipoAccion::PedirAprobacion => (Some(b), None),
         Some(b) => (armar_pedido.then(|| pedido_a_finanzas(decision)), Some(b)),
         None => (armar_pedido.then(|| pedido_a_finanzas(decision)), None),
+    }
+}
+
+/// Texto del botón que abre el pedido de sí.
+fn texto_boton_pedido(pedido: &Accion) -> String {
+    let quien = pedido.requiere_si_de.as_deref().unwrap_or("quien decide");
+    format!("Revisar el pedido a {quien}")
+}
+
+const TEXTO_BOTON_MENSAJE: &str = "Revisar el mensaje";
+
+/// El primer paso de "Lo que sigue" con el texto de su botón: el pedido de sí si hay, si no el
+/// mensaje. En teléfono ese botón se repite bajo la recomendación, porque "Lo que sigue" queda
+/// muy abajo.
+fn primer_paso(pedido: Option<&Accion>, mensaje: Option<&Accion>) -> Option<(Accion, String)> {
+    match (pedido, mensaje) {
+        (Some(p), _) => Some((p.clone(), texto_boton_pedido(p))),
+        (None, Some(m)) => Some((m.clone(), TEXTO_BOTON_MENSAJE.to_string())),
+        (None, None) => None,
     }
 }
 
@@ -351,6 +370,7 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
     let (pedido, mensaje) = acciones_de(&decision, visible);
     let pedido = pedido.map(|a| legible(estado, a));
     let hay_pedido = pedido.is_some();
+    let atajo = primer_paso(pedido.as_ref(), mensaje.as_ref());
     let paso_pedido = pedido.map(|a| {
         let quien = a
             .requiere_si_de
@@ -361,7 +381,7 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
                 numero=1
                 titulo=a.asunto.clone()
                 detalle=format!("Para {quien}. Hasta que responda, no se le ofrece nada a {nombre}.")
-                boton=format!("Revisar el pedido a {quien}")
+                boton=texto_boton_pedido(&a)
                 accion=a
                 principal=visible
             />
@@ -381,7 +401,7 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
                 numero=if hay_pedido { 2 } else { 1 }
                 titulo=format!("Deja listo el mensaje para {}", sin_correo(&a.para))
                 detalle=detalle
-                boton="Revisar el mensaje".to_string()
+                boton=TEXTO_BOTON_MENSAJE.to_string()
                 accion=a
                 principal=visible && !hay_pedido
             />
@@ -396,6 +416,7 @@ fn Decidido(decision: DecisionDescuento, nivel: Nivel) -> impl IntoView {
             <div class="pila">
                 {(!visible).then(|| view! { <CarteraBloqueada nombre=nombre.clone() /> })}
                 <Veredicto decision=decision.clone() cartera_visible=visible />
+                {atajo.map(|(accion, texto)| view! { <AtajoPaso accion=accion texto=texto /> })}
                 {hay_pasos
                     .then(|| {
                         view! {
@@ -457,6 +478,30 @@ fn Veredicto(decision: DecisionDescuento, cartera_visible: bool) -> impl IntoVie
             <h3 class="titulo-s">"Por qué"</h3>
             <Puntos items=decision.razones vacio="No hay razones registradas." />
         </section>
+    }
+}
+
+/// El botón del primer paso, repetido bajo la recomendación solo en teléfono y mientras la acción
+/// siga pendiente (después el resultado ya se lee en "Lo que sigue").
+#[component]
+fn AtajoPaso(accion: Accion, texto: String) -> impl IntoView {
+    let estado = EstadoApp::usar();
+    let id = accion.id.clone();
+    let pendiente = Memo::new(move |_| {
+        revision_de(
+            &estado.acciones_aprobadas.get(),
+            &estado.acciones_descartadas.get(),
+            &id,
+        ) == Revision::Pendiente
+    });
+    view! {
+        <div class="solo-telefono">
+            {move || {
+                pendiente
+                    .get()
+                    .then(|| view! { <AccionRevisable accion=accion.clone() texto=texto.clone() /> })
+            }}
+        </div>
     }
 }
 
@@ -859,6 +904,39 @@ mod pruebas {
         let (pedido, mensaje) = acciones_de(&d, true);
         assert_eq!(pedido.expect("pedido").id, "descuento-cafe-altura-finanzas");
         assert_eq!(mensaje.expect("mensaje").id, "w1");
+    }
+
+    #[test]
+    fn el_atajo_del_telefono_repite_el_primer_paso_con_su_mismo_boton() {
+        let pedido = Accion {
+            requiere_si_de: Some("Martín Rey".to_string()),
+            ..borrador(TipoAccion::PedirAprobacion, "p1")
+        };
+        let mensaje = borrador(TipoAccion::BorradorWhatsApp, "w1");
+
+        // Con pedido y mensaje, el primer paso es el pedido a quien decide.
+        let (accion, texto) = primer_paso(Some(&pedido), Some(&mensaje)).expect("hay paso");
+        assert_eq!(accion.id, "p1");
+        assert_eq!(texto, "Revisar el pedido a Martín Rey");
+
+        // Sin pedido (la cartera esta cerrada), el primer paso es el mensaje.
+        let (accion, texto) = primer_paso(None, Some(&mensaje)).expect("hay paso");
+        assert_eq!(accion.id, "w1");
+        assert_eq!(texto, "Revisar el mensaje");
+
+        assert!(primer_paso(None, None).is_none());
+    }
+
+    #[test]
+    fn el_texto_del_boton_del_pedido_nombra_a_quien_decide_o_cae_a_un_generico() {
+        let mut pedido = borrador(TipoAccion::PedirAprobacion, "p1");
+        pedido.requiere_si_de = Some("Martín".to_string());
+        assert_eq!(texto_boton_pedido(&pedido), "Revisar el pedido a Martín");
+        pedido.requiere_si_de = None;
+        assert_eq!(
+            texto_boton_pedido(&pedido),
+            "Revisar el pedido a quien decide"
+        );
     }
 
     #[test]

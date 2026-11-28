@@ -10,6 +10,7 @@ use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::use_navigate;
 use memoria::fecha::{Fecha, HOY};
+use wasm_bindgen::JsCast;
 
 use super::entrevista::{FUENTES_DE_LAURA, cita_de_fuente};
 use crate::components::{
@@ -29,6 +30,33 @@ const BOTON_CANCELAR_REINICIO: &str = "Cancelar";
 const AVISO_REINICIO_CANCELADO: &str = "Sigues donde estabas: tus respuestas se quedan.";
 /// Sin aro de foco: el foco se mueve al texto para leerlo, no para escribir en él.
 const SIN_ARO: &str = "outline: none";
+
+/// Escape cierra la confirmación en línea, pero solo si está abierta.
+fn cierra_la_confirmacion(tecla: &str, confirmando: bool) -> bool {
+    confirmando && tecla == "Escape"
+}
+
+/// El pie "Empezar de nuevo borra..." repite la pregunta de la confirmación: sobra mientras se ve.
+fn pie_del_reinicio_visible(confirmando: bool) -> bool {
+    !confirmando
+}
+
+/// Devuelve el foco al botón de la fila cuando la vista ya se pintó.
+fn enfocar_boton_luego(fila: NodeRef<html::Div>) {
+    set_timeout(
+        move || {
+            let Some(Some(fila)) = fila.try_get_untracked() else {
+                return;
+            };
+            if let Ok(Some(boton)) = fila.query_selector("button")
+                && let Ok(boton) = boton.dyn_into::<web_sys::HtmlElement>()
+            {
+                let _ = boton.focus();
+            }
+        },
+        Duration::ZERO,
+    );
+}
 
 /// Mueve el foco a un texto que acaba de aparecer, cuando la vista ya se pintó.
 fn enfocar_luego(destino: NodeRef<html::P>) {
@@ -107,7 +135,10 @@ pub fn Bienvenida() -> impl IntoView {
     let aviso = RwSignal::new(String::new());
     let pregunta_ref = NodeRef::<html::P>::new();
     let aviso_ref = NodeRef::<html::P>::new();
+    let fila_reinicio = NodeRef::<html::Div>::new();
     let pedir_confirmacion = Callback::new(move |_| {
+        // Sin el aviso viejo de "Sigues donde estabas" junto a la pregunta de borrar.
+        aviso.set(String::new());
         confirmando.set(true);
         enfocar_luego(pregunta_ref);
     });
@@ -116,6 +147,14 @@ pub fn Bienvenida() -> impl IntoView {
         aviso.set(AVISO_REINICIO_CANCELADO.to_string());
         enfocar_luego(aviso_ref);
     });
+    let al_teclear = move |e: leptos::ev::KeyboardEvent| {
+        if cierra_la_confirmacion(&e.key(), confirmando.get_untracked()) {
+            e.prevent_default();
+            confirmando.set(false);
+            aviso.set(AVISO_REINICIO_CANCELADO.to_string());
+            enfocar_boton_luego(fila_reinicio);
+        }
+    };
     // El reinicio total solo ocurre aquí, después de confirmar.
     let empezar_de_nuevo = Callback::new(move |_| {
         estado.reiniciar_sesion();
@@ -130,7 +169,12 @@ pub fn Bienvenida() -> impl IntoView {
             {move || {
                 if confirmando.get() {
                     view! {
-                        <div class="pila" role="group" aria-label="Confirmar reinicio">
+                        <div
+                            class="pila"
+                            role="group"
+                            aria-label="Confirmar reinicio"
+                            on:keydown=al_teclear
+                        >
                             <p class="texto" tabindex="-1" style=SIN_ARO node_ref=pregunta_ref>
                                 {PREGUNTA_REINICIO}
                             </p>
@@ -151,7 +195,7 @@ pub fn Bienvenida() -> impl IntoView {
                         .into_any()
                 } else {
                     view! {
-                        <div class="fila-h">
+                        <div class="fila-h" node_ref=fila_reinicio>
                             <A href=ruta_seguir attr:class="boton boton-primario">
                                 "Seguir donde quedaste"
                             </A>
@@ -175,7 +219,16 @@ pub fn Bienvenida() -> impl IntoView {
             >
                 {move || aviso.get()}
             </p>
-            <p class="texto-3">"Empezar de nuevo borra tus respuestas y decisiones."</p>
+            {move || {
+                pie_del_reinicio_visible(confirmando.get())
+                    .then(|| {
+                        view! {
+                            <p class="texto-3">
+                                "Empezar de nuevo borra tus respuestas y decisiones."
+                            </p>
+                        }
+                    })
+            }}
         }
         .into_any()
     } else {
@@ -312,6 +365,20 @@ mod pruebas_a22 {
         ] {
             assert!(!t.contains('\u{2014}'), "raya larga en: {t}");
         }
+    }
+
+    #[test]
+    fn solo_escape_cierra_la_confirmacion_y_solo_si_esta_abierta() {
+        assert!(cierra_la_confirmacion("Escape", true));
+        assert!(!cierra_la_confirmacion("Escape", false));
+        assert!(!cierra_la_confirmacion("Enter", true));
+        assert!(!cierra_la_confirmacion("a", true));
+    }
+
+    #[test]
+    fn el_pie_del_reinicio_se_oculta_mientras_se_confirma() {
+        assert!(pie_del_reinicio_visible(false));
+        assert!(!pie_del_reinicio_visible(true));
     }
 
     #[test]

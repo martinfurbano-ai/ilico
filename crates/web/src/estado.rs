@@ -204,14 +204,17 @@ fn respuestas_unicas(leidas: Vec<RespuestaEntrevista>) -> Vec<RespuestaEntrevist
 }
 
 /// Lista de ids guardada bajo `clave`. Si la clave no esta (sesion guardada antes de que existiera)
-/// da la lista vacia; si esta con otra forma, `None`. Los repetidos se unen en el primero.
+/// da la lista vacia; si no es una lista, `None`. Los ids que no son texto se descartan sin tirar
+/// la sesion. Los repetidos se unen en el primero.
 fn leer_ids(v: &Value, clave: &str) -> Option<Vec<String>> {
     let Some(valor) = v.get(clave) else {
         return Some(Vec::new());
     };
     let mut ids: Vec<String> = Vec::new();
     for id in valor.as_array()? {
-        let id = id.as_str()?;
+        let Some(id) = id.as_str() else {
+            continue;
+        };
         if !ids.iter().any(|i| i == id) {
             ids.push(id.to_string());
         }
@@ -622,9 +625,7 @@ mod tests {
         let base = reglas_propuestas();
         for malo in [
             r#""acciones_aprobadas":"a""#,
-            r#""acciones_aprobadas":[1]"#,
             r#""acciones_descartadas":{}"#,
-            r#""acciones_descartadas":[null]"#,
         ] {
             let texto = format!(r#"{{"v":1,"respuestas":[],"fuentes":[],"reglas":[],{malo}}}"#);
             assert_eq!(deserializar(&texto, &base), None, "debia ignorar: {malo}");
@@ -634,6 +635,33 @@ mod tests {
         let s = deserializar(repetidas, &base).expect("valido");
         assert_eq!(s.acciones_aprobadas, vec!["a".to_string(), "b".to_string()]);
         assert_eq!(s.acciones_descartadas, vec!["c".to_string()]);
+    }
+
+    #[test]
+    fn un_id_invalido_no_tira_la_sesion_y_se_conservan_los_validos() {
+        let base = reglas_propuestas();
+        let mezclada = format!(
+            r#"{{"v":1,"respuestas":[{{"pregunta":1,"texto":"Ana"}}],"fuentes":["Gmail"],
+              "reglas":[{{"id":"{}","nivel":"Nunca","estado":"Aprobada"}}],
+              "acciones_aprobadas":["a",1,"b",null,"a",{{"x":2}}],
+              "acciones_descartadas":[7,"c",true,"d"]}}"#,
+            base[0].id
+        );
+        let s = deserializar(&mezclada, &base).expect("la sesion sigue valida");
+        assert_eq!(s.acciones_aprobadas, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            s.acciones_descartadas,
+            vec!["c".to_string(), "d".to_string()]
+        );
+        assert_eq!(s.respuestas.len(), 1, "las respuestas se conservan");
+        assert_eq!(s.fuentes, vec![Fuente::Gmail]);
+        assert_eq!(s.reglas[0].nivel, Nivel::Nunca, "las reglas se conservan");
+
+        let solo_invalidos = r#"{"v":1,"respuestas":[],"fuentes":[],"reglas":[],
+            "acciones_aprobadas":[1],"acciones_descartadas":[null]}"#;
+        let s = deserializar(solo_invalidos, &base).expect("valida");
+        assert!(s.acciones_aprobadas.is_empty());
+        assert!(s.acciones_descartadas.is_empty());
     }
 
     #[test]

@@ -528,3 +528,29 @@ h1[tabindex="-1"] { scroll-margin-top: 96px; }
   }
 }
 @media (max-width: 860px) { .superior::before { inset: -10px -10px -22px; } }
+/* Ronda 5: la barra inferior del teléfono casi opaca, para que el texto que pasa detrás no se mezcle con sus etiquetas */
+@media (max-width: 860px) {
+  .barra-inferior { background: color-mix(in srgb, var(--f1) 93%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.2); backdrop-filter: blur(20px) saturate(1.2); }
+  .entrevista-pregunta input, .entrevista-pregunta textarea { scroll-margin-bottom: calc(72px + env(safe-area-inset-bottom) + 96px); }
+}
+.boton[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.boton-primario[aria-disabled="true"] { background: var(--relleno-2); color: var(--tinta-3); box-shadow: none; opacity: 1; }
+/* Ronda 6 de la compuerta (coordinador) */
+/* El vidrio fuerte del panel queda más oscuro que el de las tarjetas: el texto secundario sube a tinta-2 */
+.panel .mono, .panel .texto-3, .panel dt, .panel .campo dt { color: var(--tinta-2); }
+/* La banda de acciones del panel se pega abajo aunque el contenido sea corto */
+.panel-acciones { margin-top: auto; }
+/* Los tres puntos de "pensando" nunca se parten */
+.pensando-puntos { display: inline-flex; align-items: center; flex: none; white-space: nowrap; }
+/* Cabecera alineada con las tarjetas */
+.encabezado { padding: 16px 0 4px; }
+.encabezado .etiqueta::first-letter { text-transform: uppercase; }
+.encabezado .bajada { text-wrap: balance; }
+/* Botón fantasma suelto: el texto alinea con la columna */
+.pila > .boton-fantasma, div:not([class]) > .boton-fantasma:only-child { align-self: flex-start; margin-inline-start: -12px; }
+/* El nivel elegido se marca con el acento */
+.segmentos button[aria-pressed="true"] { box-shadow: var(--brillo), inset 0 0 0 1.5px color-mix(in srgb, var(--acento) 75%, transparent); }
+/* En la entrevista la fila solo se fija cuando ya se puede continuar */
+@media (max-width: 860px) {
+  .acciones-fijas:has(button[type="submit"]:disabled) { position: static; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
