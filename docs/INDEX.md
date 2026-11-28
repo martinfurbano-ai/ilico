@@ -9,7 +9,7 @@ Brief oficial: ../fuentes/brief-hackradar.md. Notas del kickoff: ../NOTAS-kickof
 2. Rust y nada más. Front: Leptos CSR con trunk. Sin JavaScript propio salvo lo que Leptos genere.
 3. Datos 100 % ficticios (empresa Andina Alimentos). Prohibido copiar código, textos o datos de otros proyectos.
 4. Textos de la interfaz en español neutro latino, frases cortas, sin rayas largas (el carácter de raya larga está prohibido en todo: código, comentarios, textos). Usa comas, dos puntos o paréntesis.
-5. Diseño: usa solo las clases y variables de crates/web/style/main.css (las define el coordinador). No inventes colores, fuentes ni sombras. Si te falta una clase, pídela en tu estado y usa la más cercana.
+5. Diseño: vidrio líquido agéntico sobre CUALQUIER fondo (el usuario elige o sube uno). Usa solo las clases y variables de crates/web/style/main.css (las define el coordinador). PROHIBIDO escribir colores fijos (hex, rgb, nombres) en Rust o en style=: todo color sale de una variable (--tinta, --tinta-2, --tinta-3, --acento, --cifra, --bien, --atencion, --riesgo, --serie-1..4, --relleno, --linea), porque memoria::tema las recalcula para que siempre se lean sobre el fondo elegido. Toda superficie es vidrio (.tarjeta, .vidrio, .panel). Si te falta una clase, pídela en tu estado y usa la más cercana.
 6. Compila con tu propio directorio de build para no bloquear a otros: CARGO_TARGET_DIR=target/agentes/<tu-id>. Antes de terminar: cargo fmt en tus archivos, cargo clippy (con -D warnings) y cargo test del crate que tocaste (para web: cargo check --target wasm32-unknown-unknown -p web). Lee la salida; no digas que pasa si no la viste pasar.
 7. Escribe la prueba que falla primero para la lógica nueva (memoria tiene tests nativos).
 8. Devuelve objetos nuevos en vez de mutar entradas (preferencia fuerte de Martín).
@@ -44,6 +44,9 @@ Recorrido: bienvenida, entrevista inicial, mapa de dónde vive la información, 
 | W5 | casos de uso | crates/web/src/pages/enfriandose.rs, visita.rs, descuento.rs |
 | W6 | Pregúntale | crates/web/src/pages/preguntale.rs |
 | R1 | investigación del material de Mycelium | ../fuentes/RESUMEN.md |
+| T1 | tema adaptativo al fondo (contraste garantizado) | crates/memoria/src/tema.rs |
+| W7 | fondo elegible, subir imagen, aplicar tema | crates/web/src/fondo.rs |
+Modelos: A1, A2, A3, T1 y R1 en Sonnet (lógica y datos). W1 a W7 en Opus 5.5 (todo lo que se ve). El diseño visual lo decide el coordinador (Opus 5.5).
 Coordinador (sesión principal): este índice, CONCEPTO, CONTRATOS, style/main.css, integración, diseño visual, revisión, deploy.
 
 ## Estado

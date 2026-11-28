@@ -6,6 +6,7 @@
 
 mod components;
 mod estado;
+mod fondo;
 mod pages;
 
 use estado::EstadoApp;
@@ -23,6 +24,7 @@ fn App() -> impl IntoView {
     provide_context(EstadoApp::nuevo());
     view! {
         <Title text="Mycelium" />
+        <fondo::CapaFondo />
         <Router>
             <Routes fallback=|| view! { <Bienvenida /> }>
                 <Route path=path!("/") view=Bienvenida />

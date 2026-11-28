@@ -38,7 +38,20 @@ web-sys = { version = "0.3", features = [
     "History",
     "MediaQueryList",
     "DomRect",
+    "HtmlCanvasElement",
+    "CanvasRenderingContext2d",
+    "ImageData",
+    "HtmlImageElement",
+    "File",
+    "FileList",
+    "FileReader",
+    "Blob",
+    "Url",
+    "ProgressEvent",
+    "CssStyleDeclaration",
 ] }
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
 
 [profile.release]
 opt-level = "z"

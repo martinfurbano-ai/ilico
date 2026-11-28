@@ -63,3 +63,36 @@ PanelAprobacion(accion: Accion, al_aprobar: Callback<String>, al_descartar: Call
 Avatar(nombre: String, agente: bool)
 Fila(titulo: String, subtitulo: String, children)  // fila de lista con acción a la derecha
 Rutas (main.rs): "/" bienvenida, "/entrevista", "/mapa", "/permisos", "/primer-dia", "/enfriandose", "/visita/:cliente", "/descuento", "/preguntale".
+
+
+## crates/memoria/src/tema.rs (NUEVO, contrato del coordinador; T1 lo implementa con pruebas)
+Objetivo: con cualquier fondo, el texto, las cifras y los colores de estado siempre se leen. Lógica pura, sin web.
+pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }   // derive Clone, Copy, Debug, PartialEq, Eq, Hash
+impl Rgb { pub const fn new(r,g,b)->Self; pub fn hex(&self)->String /* "#rrggbb" */; pub fn tripleta(&self)->String /* "r g b" para rgb(var(--x) / a) */; pub fn desde_hex(s:&str)->Option<Rgb> }
+pub enum Modo { Claro, Oscuro }   // Claro = fondo claro, tinta oscura. derive Clone, Copy, Debug, PartialEq, Eq
+pub struct Tema { pub modo: Modo, pub tinta: Rgb, pub tinta_2: Rgb, pub tinta_3: Rgb, pub vidrio: Rgb, pub vidrio_alfa: f32, pub vidrio_alfa_fuerte: f32, pub acento: Rgb, pub acento_tinta: Rgb, pub cifra: Rgb, pub bien: Rgb, pub atencion: Rgb, pub riesgo: Rgb, pub series: [Rgb; 4], pub sombra_alfa: f32 }  // derive Clone, Debug, PartialEq
+pub struct Fondo { pub id: String, pub nombre: String, pub css: String /* valor para la propiedad background */, pub muestras: Vec<Rgb> /* colores representativos, para calcular el tema sin canvas */ }  // derive Clone, Debug, PartialEq
+pub fn luminancia(c: Rgb) -> f64            // WCAG 2.x, sRGB linealizado
+pub fn contraste(a: Rgb, b: Rgb) -> f64     // (L1+0.05)/(L2+0.05), de 1 a 21
+pub fn mezclar(arriba: Rgb, abajo: Rgb, alfa: f32) -> Rgb   // composición alfa
+pub fn ajustar_para_contraste(color: Rgb, contra: Rgb, minimo: f64) -> Rgb  // conserva el tono (HSL), mueve la luminosidad hacia claro u oscuro, lo que llegue antes; si nada llega, blanco o negro
+pub fn tema_para(muestras: &[Rgb]) -> Tema  // ver reglas abajo; muestras vacías = tema por defecto Bosque
+pub fn variables_css(t: &Tema) -> Vec<(String, String)>  // pares (nombre, valor) para style.setProperty en :root
+pub fn fondos_predefinidos() -> Vec<Fondo>  // 8 fondos, el primero "bosque" (el de Mycelium)
+
+Reglas de tema_para (las pruebas deben comprobar cada una con varios fondos: negro, blanco, gris medio 50 %, amarillo saturado, azul profundo, foto ruidosa con muestras claras y oscuras mezcladas):
+1. promedio = media de muestras. modo = Claro si luminancia(promedio) > 0.40, si no Oscuro. Con modo Claro: tinta casi negra cálida (#16150f aprox), vidrio blanco cálido (#fbf9f6). Con Oscuro: tinta crema (#f4f0e8 aprox), vidrio negro cálido (#12130f).
+2. Peor caso: para cada muestra se calcula el color compuesto mezclar(vidrio, muestra, alfa). vidrio_alfa empieza en 0.30 (Oscuro) o 0.40 (Claro) y sube de 0.02 en 0.02 hasta que contra TODAS las muestras compuestas: tinta >= 7.0, tinta_2 >= 4.5, tinta_3 >= 4.5. Tope 0.94. vidrio_alfa_fuerte = min(0.97, vidrio_alfa + 0.22).
+3. tinta_2 y tinta_3 son la tinta acercada al vidrio (menos contraste) pero cumpliendo lo anterior; tinta_3 nunca baja de 4.5 contra el peor compuesto.
+4. acento parte del musgo de Mycelium (#c3dba6 en Oscuro, #3f5a2c en Claro) y se ajusta con ajustar_para_contraste para tener >= 3.0 contra el peor compuesto. acento_tinta = el de mayor contraste entre tinta clara y oscura contra acento, y debe ser >= 4.5.
+5. cifra: igual a tinta salvo que el acento tenga >= 4.5 contra el peor compuesto; entonces puede ser tinta (elige siempre el de mayor contraste).
+6. bien (verde #7fbf6a), atencion (ámbar #e0b84f), riesgo (rojo #e5735f) y series (oro, musgo, turquesa, lila) se ajustan cada uno a >= 3.0 contra el peor compuesto, conservando el tono.
+7. sombra_alfa 0.45 en Oscuro, 0.18 en Claro.
+variables_css devuelve exactamente: --tinta, --tinta-2, --tinta-3 (hex), --tinta-rgb (tripleta), --vidrio-rgb (tripleta), --vidrio-alfa, --vidrio-alfa-fuerte (número con 2 decimales), --acento (hex), --acento-rgb (tripleta), --acento-tinta, --cifra, --bien, --atencion, --riesgo, --serie-1..--serie-4 (hex), --sombra-alfa, y color-scheme ("light" o "dark").
+Fondos predefinidos (css como gradientes, sin imágenes externas; muestras = los colores de sus paradas más el color medio): bosque (oscuro, oro y musgo, igual al --fondo de main.css), niebla (crema claro), atardecer (naranja y rosa), oceano (azul profundo y turquesa), aurora (verde, turquesa y lila sobre noche), arena (beige cálido claro), grafito (gris medio, el caso difícil), cielo (azul claro).
+
+## crates/web/src/fondo.rs (NUEVO; W7 lo implementa)
+#[component] pub fn CapaFondo() -> impl IntoView   // div.capa-fondo con style background = fondo actual; main.rs la monta una vez, antes del router
+#[component] pub fn SelectorFondo() -> impl IntoView  // botón "Fondo" + .menu-fondo con .muestras-fondo (8 predefinidos), .subir-fondo (input file de imagen) y nota de contraste ("Contraste mínimo 4.5:1 garantizado")
+pub fn aplicar_tema(t: &memoria::tema::Tema)  // escribe variables_css en document.documentElement.style
+Imagen subida: FileReader a data URL, se dibuja reducida a 48x48 en un canvas fuera de pantalla, se toman todos los píxeles como muestras (más una rejilla de 6x6 para los extremos) y se llama tema_para. La imagen se guarda reducida (máx. 1920 px, JPEG 0.82) en localStorage "fondo" y se restaura al abrir; si localStorage falla, sigue sin guardar y sin romper. Lo predefinido se guarda por id.

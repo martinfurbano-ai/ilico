@@ -5,3 +5,4 @@ pub mod fecha;
 pub mod model;
 pub mod motor;
 pub mod permisos;
+pub mod tema;
