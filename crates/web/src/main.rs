@@ -113,6 +113,12 @@ fn enfocar_titulo(intentos: u8) {
     }
 }
 
+/// El foco se mueve al titulo solo cuando la ruta cambia: no en la primera carga (`previa` es
+/// `None`) ni cuando se repite la misma ruta.
+fn debe_enfocar(previa: Option<&str>, actual: &str) -> bool {
+    previa.is_some_and(|p| p != actual)
+}
+
 /// Pestana con el nombre de la pagina y foco al h1 en cada cambio de ruta (no en la primera carga,
 /// ni al cambiar solo la consulta, como `?q=` en /preguntale). Va dentro del Router y antes de Routes.
 #[component]
@@ -120,7 +126,7 @@ fn GestorRuta() -> impl IntoView {
     let pathname = use_location().pathname;
     Effect::new(move |previa: Option<String>| {
         let ruta = pathname.get();
-        if previa.is_some_and(|p| p != ruta) {
+        if debe_enfocar(previa.as_deref(), &ruta) {
             set_timeout(
                 move || enfocar_titulo(INTENTOS_FOCO),
                 Duration::from_millis(ESPERA_FOCO_MS),
@@ -222,8 +228,12 @@ mod tests {
     }
 
     #[test]
-    fn el_foco_busca_el_h1_del_contenido_y_no_cualquier_h1() {
-        assert_eq!(SELECTOR_TITULO, "main h1");
+    fn el_foco_solo_se_mueve_al_cambiar_de_ruta() {
+        assert!(!debe_enfocar(None, "/inicio"), "primera carga");
+        assert!(!debe_enfocar(Some("/inicio"), "/inicio"), "misma ruta");
+        assert!(debe_enfocar(Some("/inicio"), "/mapa"), "ruta nueva");
+        assert!(debe_enfocar(Some("/"), "/inicio"));
+        assert!(debe_enfocar(Some("/visita/a"), "/visita/b"));
     }
 
     #[test]

@@ -492,3 +492,38 @@ h1[tabindex="-1"] { scroll-margin-top: 96px; }
 @media (max-width: 720px) {
   .cifra-silencio { flex-direction: row !important; align-items: baseline !important; gap: 8px !important; width: 100%; padding-left: 64px; }
 }
+
+/* Ronda 4 de la compuerta (coordinador) */
+:root { --tinta-sobre-claro: #16150f; }
+/* Avatar de agente: el degradado siempre es claro (acento y series mezclados con blanco) y la inicial
+   va en tinta oscura fija, así se lee igual sobre fondos claros y oscuros. */
+.avatar-agente {
+  background: radial-gradient(circle at 30% 25%, rgb(255 255 255 / 0.5), transparent 45%),
+    conic-gradient(from 200deg, color-mix(in oklab, var(--acento) 42%, #fff), color-mix(in oklab, var(--serie-4) 62%, #fff), color-mix(in oklab, var(--serie-3) 62%, #fff), color-mix(in oklab, var(--acento) 42%, #fff));
+  color: var(--tinta-sobre-claro);
+  border-color: rgb(255 255 255 / 0.45);
+}
+/* Barra superior en todos los anchos: velo con desenfoque progresivo debajo, así lo que pasa por
+   detrás se difumina en vez de leerse entre los controles. */
+.superior::before {
+  content: ""; position: absolute; inset: -16px -16px -26px; z-index: -1; pointer-events: none;
+  background: color-mix(in srgb, var(--f1) 62%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent); mask-image: linear-gradient(to bottom, #000 58%, transparent);
+}
+.superior .buscador, .superior .boton { background: var(--vidrio-fuerte); }
+/* Títulos de sección fuera de tarjeta: un escalón por debajo del h1 */
+.contenido > .titulo-l, .contenido > section > .titulo-l, .contenido > div > .titulo-l { font-size: clamp(24px, 2.4vw, 30px); }
+/* A21: el aviso tras el sí queda a la vista, bajo la barra fija */
+.ancla-resultado { scroll-margin-top: 112px; scroll-margin-bottom: 120px; }
+/* A22: línea de ayuda resaltada cuando se envía vacío */
+.ayuda-alerta { color: var(--atencion); font-weight: 600; }
+/* A22: en teléfono la fila de Continuar y Saltar queda pegada abajo, encima de la barra inferior */
+@media (max-width: 860px) {
+  .acciones-fijas {
+    position: sticky; bottom: calc(72px + env(safe-area-inset-bottom) + 12px); z-index: 4;
+    padding: 10px; margin-inline: -10px; border-radius: 22px;
+    background: color-mix(in srgb, var(--f1) 95%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2);
+    box-shadow: 0 -10px 24px -8px color-mix(in srgb, var(--f1) 70%, transparent), var(--brillo);
+  }
+}

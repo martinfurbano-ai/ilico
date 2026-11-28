@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use memoria::fecha::HOY;
@@ -108,6 +108,44 @@ const TEXTO_AYUDA_VACIO: &str = "Escribe tu pregunta para preguntar.";
 /// La ayuda que se muestra bajo el formulario: solo con el campo vacío (o con puros espacios).
 fn ayuda_campo_vacio(texto: &str) -> Option<&'static str> {
     texto.trim().is_empty().then_some(TEXTO_AYUDA_VACIO)
+}
+
+/// Qué pasa al enviar el formulario: nada que preguntar (campo vacío) o la pregunta limpia.
+#[derive(Clone, Debug, PartialEq)]
+enum Envio {
+    Vacio,
+    Pregunta(String),
+}
+
+fn evaluar_envio(texto: &str) -> Envio {
+    match pregunta_de(Some(texto.to_string())) {
+        Some(pregunta) => Envio::Pregunta(pregunta),
+        None => Envio::Vacio,
+    }
+}
+
+/// Clases de la línea de ayuda: con alerta se resalta (la define el coordinador en main.css).
+fn clase_ayuda(alerta: bool) -> &'static str {
+    if alerta {
+        "texto-3 ayuda-alerta"
+    } else {
+        "texto-3"
+    }
+}
+
+/// La alerta solo vale mientras el campo siga vacío: al escribir se quita sola.
+fn alerta_vigente(alerta: bool, texto: &str) -> bool {
+    alerta && texto.trim().is_empty()
+}
+
+/// Qué queda escrito en el campo cuando cambia la pregunta de la URL. Tras enviar desde el
+/// formulario el campo queda vacío; si se llega por un enlace o una sugerencia, se rellena.
+fn texto_del_campo(pregunta: &str, enviada_desde_formulario: bool) -> String {
+    if enviada_desde_formulario {
+        String::new()
+    } else {
+        pregunta.to_string()
+    }
 }
 
 /// Frase con la que el motor manda a Permisos cuando falta el sí de otra área.
@@ -276,6 +314,11 @@ pub fn Preguntale() -> impl IntoView {
     let texto = RwSignal::new(String::new());
     let fase = RwSignal::new(Fase::Reposo);
     let derivada = RwSignal::new(false);
+    // La ayuda se resalta si se intentó enviar con el campo vacío.
+    let alerta = RwSignal::new(false);
+    // Marca que la pregunta en curso salió del formulario: el campo se queda vacío.
+    let desde_formulario = StoredValue::new(false);
+    let campo_ref = NodeRef::<html::Input>::new();
     let todas = sugerencias(motor::preguntas_sugeridas());
 
     // Cada pregunta nueva en la URL (o repetida) arranca una búsqueda con su pausa.
@@ -284,12 +327,14 @@ pub fn Preguntale() -> impl IntoView {
         reintento.track();
         derivada.set(false);
         ap.aviso.set(None);
+        let enviada = desde_formulario.get_value();
+        desde_formulario.set_value(false);
         let Some(pregunta) = consulta.get() else {
             texto.set(String::new());
             fase.set(Fase::Reposo);
             return;
         };
-        texto.set(pregunta.clone());
+        texto.set(texto_del_campo(&pregunta, enviada));
         fase.set(Fase::Pensando(pregunta.clone()));
         let listo = set_timeout_with_handle(
             move || {
@@ -320,7 +365,24 @@ pub fn Preguntale() -> impl IntoView {
     });
     let al_enviar = move |e: leptos::ev::SubmitEvent| {
         e.prevent_default();
-        preguntar.run(texto.get_untracked());
+        let Envio::Pregunta(pregunta) = evaluar_envio(&texto.get_untracked()) else {
+            alerta.set(true);
+            return;
+        };
+        alerta.set(false);
+        desde_formulario.set_value(true);
+        texto.set(String::new());
+        preguntar.run(pregunta);
+        if let Some(campo) = campo_ref.get_untracked() {
+            let _ = campo.focus();
+        }
+    };
+    // Con el botón apagado el navegador ignora Enter: se atiende aquí para avisar qué falta.
+    let al_teclear = move |e: leptos::ev::KeyboardEvent| {
+        if e.key() == "Enter" && evaluar_envio(&texto.get_untracked()) == Envio::Vacio {
+            e.prevent_default();
+            alerta.set(true);
+        }
     };
     let vacio = Signal::derive(move || texto.with(|t| t.trim().is_empty()));
     let ocupado = move || matches!(fase.get(), Fase::Pensando(_)).then_some("true");
@@ -385,17 +447,23 @@ pub fn Preguntale() -> impl IntoView {
                     aria-label="Tu pregunta"
                     aria-describedby=move || vacio.get().then_some("ayuda-pregunta")
                     placeholder="Escribe tu pregunta"
+                    node_ref=campo_ref
                     prop:value=move || texto.get()
-                    on:input=move |e| texto.set(event_target_value(&e))
+                    on:input=move |e| {
+                        alerta.set(false);
+                        texto.set(event_target_value(&e));
+                    }
+                    on:keydown=al_teclear
                 />
                 <button type="submit" class="boton boton-primario" disabled=move || vacio.get()>
                     "Preguntar"
                 </button>
             </form>
             {move || {
+                let clase = clase_ayuda(texto.with(|t| alerta_vigente(alerta.get(), t)));
                 texto
                     .with(|t| ayuda_campo_vacio(t))
-                    .map(|a| view! { <p class="texto-3" id="ayuda-pregunta">{a}</p> })
+                    .map(|a| view! { <p class=clase id="ayuda-pregunta">{a}</p> })
             }}
             <div class="pila" aria-live="polite" aria-busy=ocupado>
                 {contenido}
@@ -613,5 +681,47 @@ mod pruebas_a19 {
     #[test]
     fn la_ayuda_no_lleva_raya_larga() {
         assert!(!TEXTO_AYUDA_VACIO.contains('\u{2014}'));
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a22 {
+    use super::*;
+
+    #[test]
+    fn enviar_vacio_o_con_espacios_no_pregunta_y_pide_alerta() {
+        assert_eq!(evaluar_envio(""), Envio::Vacio);
+        assert_eq!(evaluar_envio("   \t"), Envio::Vacio);
+    }
+
+    #[test]
+    fn enviar_con_texto_pregunta_sin_espacios_sobrantes() {
+        assert_eq!(
+            evaluar_envio("  ¿Quién lleva las entregas? "),
+            Envio::Pregunta("¿Quién lleva las entregas?".to_string())
+        );
+    }
+
+    #[test]
+    fn la_linea_de_ayuda_lleva_la_clase_de_alerta_solo_si_corresponde() {
+        assert_eq!(clase_ayuda(false), "texto-3");
+        assert_eq!(clase_ayuda(true), "texto-3 ayuda-alerta");
+    }
+
+    #[test]
+    fn la_alerta_se_quita_al_escribir() {
+        assert!(alerta_vigente(true, ""));
+        assert!(alerta_vigente(true, "  "));
+        assert!(!alerta_vigente(true, "h"));
+        assert!(!alerta_vigente(false, ""));
+    }
+
+    #[test]
+    fn tras_enviar_el_campo_queda_vacio_y_al_llegar_por_enlace_se_rellena() {
+        assert_eq!(texto_del_campo("¿Cómo va Hotel Casa Verde?", true), "");
+        assert_eq!(
+            texto_del_campo("¿Cómo va Hotel Casa Verde?", false),
+            "¿Cómo va Hotel Casa Verde?"
+        );
     }
 }

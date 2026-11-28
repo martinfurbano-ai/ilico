@@ -6,6 +6,9 @@
 //!    no tiene vidrio debajo. Un velo casi negro (modo Oscuro) o casi blanco (modo Claro) sube su
 //!    opacidad, de 0 a 0.72 en pasos de 0.02, hasta que sobre CADA muestra velada la tinta pasa 7:1,
 //!    la tinta_2 4.5:1 y la tinta_3 y el acento 5.0:1. Todo lo demas corre sobre muestras veladas.
+//!    Bien, atencion y riesgo (cifras y estados) tambien se leen como texto: 4.5:1 contra el peor
+//!    vidrio. En modo claro tinta_3, acento y cifra suman MARGEN_CLARO (5.5:1 contra el vidrio
+//!    modelado), porque el vidrio real queda mas claro que el modelado.
 //! 2. Vidrio: se compone sobre cada muestra velada. Se sube su opacidad hasta que la tinta cumple
 //!    su contraste contra el PEOR compuesto, y los demas colores se corrigen con
 //!    `ajustar_para_contraste` (que conserva el tono). Si el velo llega al tope sin bastar, ese
@@ -117,6 +120,10 @@ const MIN_TEXTO: f64 = 4.5;
 /// quedar por debajo del promedio de las muestras.
 const MIN_TEXTO_PEQUENO: f64 = 5.0;
 const MIN_GRAFICO: f64 = 3.0;
+/// Margen extra de modo claro para tinta_3, acento y cifra: el vidrio real queda mas claro que el
+/// modelado (las tarjetas anidadas suman blanco), asi que se pide 5.0 + 0.5 = 5.5 contra el
+/// vidrio modelado.
+const MARGEN_CLARO: f64 = 0.5;
 /// Velo de lectura: casi negro sobre fondos oscuros, casi blanco sobre claros. Sube de 0 en pasos
 /// de 0.02 (en centesimas) hasta el tope.
 const VELO_OSCURO: Rgb = Rgb::new(0x0b, 0x0b, 0x0a);
@@ -547,13 +554,28 @@ fn tema_con_topes(muestras: &[Rgb], tope: f32, tope_velo: f32) -> Tema {
             a
         }
     };
-    let tinta_3 = corregir_texto(tinta_3_base, MIN_TEXTO_PEQUENO);
+    let min_pequeno = match modo {
+        Modo::Claro => MIN_TEXTO_PEQUENO + MARGEN_CLARO,
+        Modo::Oscuro => MIN_TEXTO_PEQUENO,
+    };
+    // El margen de modo claro es solo contra el vidrio modelado: sobre el fondo desnudo basta el
+    // minimo de texto pequeno (si no, el acento se oscurece hasta volverse marron).
+    let corregir_pequeno = |c: Rgb| {
+        let base = corregir_texto(c, MIN_TEXTO_PEQUENO);
+        let con_margen = ajustar_rango(base, rango, min_pequeno);
+        if peor_contraste(con_margen, rango_texto) >= MIN_TEXTO_PEQUENO {
+            con_margen
+        } else {
+            corregir_texto(c, min_pequeno)
+        }
+    };
+    let tinta_3 = corregir_pequeno(tinta_3_base);
     let tinta_2 = mas_fuerte(corregir_texto(tinta_2_base, MIN_TEXTO), tinta_3);
     let tinta = mas_fuerte(corregir_texto(tinta_base, MIN_TINTA), tinta_2);
 
     // Regla 4: acento, y la tinta que va encima de el.
     // El acento tambien colorea etiquetas de 12 px: se exige el minimo de texto pequeno.
-    let acento = corregir_texto(acento_base, MIN_TEXTO_PEQUENO);
+    let acento = corregir_pequeno(acento_base);
     let sobre_acento = if contraste(TINTA_OSCURA, acento) >= contraste(TINTA_CLARA, acento) {
         TINTA_OSCURA
     } else {
@@ -561,8 +583,13 @@ fn tema_con_topes(muestras: &[Rgb], tope: f32, tope_velo: f32) -> Tema {
     };
     let acento_tinta = ajustar_para_contraste(sobre_acento, acento, MIN_TEXTO);
 
-    // Regla 5: la cifra usa el acento solo si se lee como texto; si no, la tinta.
-    let cifra = if peor_contraste(acento, rango) >= MIN_TEXTO {
+    // Regla 5: la cifra usa el acento solo si se lee como texto (con el margen del modo claro);
+    // si no, la tinta.
+    let min_cifra = match modo {
+        Modo::Claro => min_pequeno,
+        Modo::Oscuro => MIN_TEXTO,
+    };
+    let cifra = if peor_contraste(acento, rango) >= min_cifra {
         acento
     } else {
         tinta
@@ -582,9 +609,10 @@ fn tema_con_topes(muestras: &[Rgb], tope: f32, tope_velo: f32) -> Tema {
         acento,
         acento_tinta,
         cifra,
-        bien: corregir(BIEN, MIN_GRAFICO),
-        atencion: corregir(ATENCION, MIN_GRAFICO),
-        riesgo: corregir(RIESGO, MIN_GRAFICO),
+        // Cifras y estados tambien se leen como texto: AA contra el peor vidrio.
+        bien: corregir(BIEN, MIN_TEXTO),
+        atencion: corregir(ATENCION, MIN_TEXTO),
+        riesgo: corregir(RIESGO, MIN_TEXTO),
         series: SERIES.map(|c| corregir(c, MIN_GRAFICO)),
         sombra_alfa: base.sombra,
     }
@@ -984,9 +1012,17 @@ mod tests {
             req("tinta_3", t.tinta_3, comp, 4.5);
             req("acento", t.acento, comp, 3.0);
             req("cifra", t.cifra, comp, 4.5);
-            req("bien", t.bien, comp, 3.0);
-            req("atencion", t.atencion, comp, 3.0);
-            req("riesgo", t.riesgo, comp, 3.0);
+            // Estados y cifras tambien se usan como texto: AA contra el vidrio.
+            req("bien", t.bien, comp, MIN_TEXTO);
+            req("atencion", t.atencion, comp, MIN_TEXTO);
+            req("riesgo", t.riesgo, comp, MIN_TEXTO);
+            if t.modo == Modo::Claro {
+                // Margen de modo claro: el vidrio real queda mas claro que el modelado.
+                let min = MIN_TEXTO_PEQUENO + MARGEN_CLARO;
+                req("tinta_3 (claro)", t.tinta_3, comp, min);
+                req("acento (claro)", t.acento, comp, min);
+                req("cifra (claro)", t.cifra, comp, min);
+            }
             for (i, s) in t.series.iter().enumerate() {
                 req(&format!("serie_{}", i + 1), *s, comp, 3.0);
             }
@@ -1083,6 +1119,44 @@ mod tests {
             let v = violaciones(&t, &f.muestras);
             assert!(v.is_empty(), "{}: {v:#?}", f.id);
         }
+    }
+
+    #[test]
+    fn umbrales_de_texto_en_los_8_fondos_predefinidos() {
+        let fondos = fondos_predefinidos();
+        assert_eq!(fondos.len(), 8);
+        let mut hubo_claro = false;
+        for f in fondos {
+            let t = tema_para(&f.muestras);
+            // Peor vidrio: el normal y el fuerte, sobre cada muestra velada.
+            let mut errores = Vec::new();
+            for m in veladas(&t, &f.muestras) {
+                for alfa in [t.vidrio_alfa, t.vidrio_alfa_fuerte] {
+                    let comp = mezclar(t.vidrio, m, alfa);
+                    let mut req = |nombre: &str, fg: Rgb, min: f64| {
+                        let c = contraste(fg, comp);
+                        if c < min {
+                            errores.push(format!("{nombre} {c:.3} < {min} (alfa {alfa})"));
+                        }
+                    };
+                    req("bien", t.bien, MIN_TEXTO);
+                    req("atencion", t.atencion, MIN_TEXTO);
+                    req("riesgo", t.riesgo, MIN_TEXTO);
+                    req("tinta_3", t.tinta_3, MIN_TEXTO_PEQUENO);
+                    req("acento", t.acento, MIN_TEXTO_PEQUENO);
+                    if t.modo == Modo::Claro {
+                        let min = MIN_TEXTO_PEQUENO + MARGEN_CLARO;
+                        assert!((min - 5.5).abs() < EPS, "margen claro = 5.5");
+                        req("tinta_3 claro", t.tinta_3, min);
+                        req("acento claro", t.acento, min);
+                        req("cifra claro", t.cifra, min);
+                    }
+                }
+            }
+            hubo_claro |= t.modo == Modo::Claro;
+            assert!(errores.is_empty(), "{}: {errores:#?}", f.id);
+        }
+        assert!(hubo_claro, "al menos un predefinido es claro");
     }
 
     #[test]

@@ -119,7 +119,7 @@ cargo test --workspace
 cd crates/web && trunk serve
 ```
 
-Pruebas: `cargo test --workspace` corre **269 pruebas** (122 en `memoria`, 147 en `web`) y pasan todas. Cubren la lógica de datos, permisos, archivos del cerebro, tema (contraste sobre decenas de fondos) y las funciones puras de las páginas.
+Pruebas: `cargo test --workspace` corre **354 pruebas** (151 en `memoria`, 203 en `web`) y pasan todas. Cubren la lógica de datos, permisos, archivos del cerebro, tema (contraste sobre decenas de fondos) y las funciones puras de las páginas.
 
 Despliegue, desde la carpeta `app/`:
 

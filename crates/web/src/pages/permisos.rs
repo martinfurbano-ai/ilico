@@ -10,7 +10,10 @@ use leptos::{html, prelude::*};
 use leptos_router::hooks::{use_navigate, use_query_map};
 use memoria::model::{Area, Auditoria, EstadoRegla, Nivel, Persona, ReglaCompartir, Tono};
 use memoria::permisos::{aprobar, nivel_para, rechazar, registro_auditoria, reglas_propuestas};
+use wasm_bindgen::JsCast;
+use web_sys::{ScrollBehavior, ScrollIntoViewOptions, ScrollLogicalPosition};
 
+use super::mapa::movimiento_reducido;
 use crate::components::{
     AppShell, Avatar, Boton, Encabezado, Estado, Pensando, TamanoAvatar, Tarjeta, Variante,
 };
@@ -32,6 +35,64 @@ const TEXTO_VER_DESCUENTO: &str = "Ver el descuento de Café Altura";
 const DATO_CARTERA: &str = "cartera";
 /// Texto que recibe el foco por código: no dibuja aro.
 const SIN_ARO: &str = "outline: none";
+/// Id de la regla de la cartera: es la primera de la lista y la que abre el camino a /descuento.
+const ID_REGLA_CARTERA: &str = "fin-ventas-cartera";
+/// Texto del botón primario de "Tu avance" mientras no hay ninguna regla resuelta.
+const TEXTO_EMPEZAR: &str = "Empezar por Cartera por cliente";
+/// Id del bloque con el aviso y el botón a Descuento: a donde se lleva la vista al llegar el sí del dueño.
+const ID_ANCLA_AVISO: &str = "aviso-permisos";
+/// Pregunta de confirmación de "Volver a empezar", en lenguaje simple.
+const TEXTO_CONFIRMAR_REINICIO: &str = "¿Volver a empezar? Las seis reglas quedan pendientes y se borran las acciones que aprobaste o descartaste. Tus respuestas de la entrevista se quedan.";
+/// Aviso tras el reinicio.
+const AVISO_REINICIO: &str = "Volvimos al principio: las seis reglas esperan tu decisión y se borraron las acciones que habías aprobado o descartado.";
+
+/// Suave, salvo que la persona pida menos movimiento.
+fn comportamiento_scroll(reducido: bool) -> ScrollBehavior {
+    if reducido {
+        ScrollBehavior::Auto
+    } else {
+        ScrollBehavior::Smooth
+    }
+}
+
+/// Lleva la vista al elemento, por arriba (la clase `ancla-resultado` deja margen bajo la barra fija).
+fn desplazar_a(el: &web_sys::Element) {
+    let opciones = ScrollIntoViewOptions::new();
+    opciones.set_behavior(comportamiento_scroll(movimiento_reducido()));
+    opciones.set_block(ScrollLogicalPosition::Start);
+    el.scroll_into_view_with_scroll_into_view_options(&opciones);
+}
+
+/// Foco sin que el navegador salte: el desplazamiento ya lo hizo `desplazar_a`.
+fn enfocar_sin_saltar(el: &web_sys::HtmlElement) {
+    let opciones = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&opciones, &"preventScroll".into(), &true.into());
+    let funcion = js_sys::Reflect::get(el, &"focus".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    match funcion {
+        Some(f) => {
+            let _ = f.call1(el, &opciones);
+        }
+        None => {
+            let _ = el.focus();
+        }
+    }
+}
+
+/// Lleva la vista a la regla con ese id y le da el foco (para teclado y lector de pantalla).
+fn ir_a_regla(id: &str) {
+    let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(&ancla_de_regla(id)))
+    else {
+        return;
+    };
+    desplazar_a(&el);
+    if let Ok(el) = el.dyn_into::<web_sys::HtmlElement>() {
+        enfocar_sin_saltar(&el);
+    }
+}
 
 /// Mueve el foco a un texto que acaba de aparecer, cuando la vista ya se pintó.
 fn enfocar_luego(destino: NodeRef<html::P>) {
@@ -278,6 +339,46 @@ fn boton_descuento(desde: Option<&str>, reglas: &[ReglaCompartir]) -> Option<&'s
     cartera_abierta(reglas).then_some(TEXTO_VER_DESCUENTO)
 }
 
+/// El botón a /descuento dentro de la tarjeta de una regla: solo la de la cartera, con la misma
+/// lógica que el de "Tu avance" (con `?desde=descuento` solo "Volver a Descuento").
+fn boton_descuento_en_regla(
+    id: &str,
+    desde: Option<&str>,
+    reglas: &[ReglaCompartir],
+) -> Option<&'static str> {
+    if id != ID_REGLA_CARTERA {
+        return None;
+    }
+    boton_descuento(desde, reglas)
+}
+
+/// Id de la primera regla de la primera tarjeta: a donde lleva "Empezar por ...".
+fn primera_regla_id(grupos: &[Grupo]) -> Option<&str> {
+    grupos
+        .iter()
+        .find_map(|g| g.ids.first())
+        .map(String::as_str)
+}
+
+/// "Empezar por Cartera por cliente" solo mientras no hay ninguna regla resuelta.
+fn mostrar_empezar(hechas: usize) -> bool {
+    hechas == 0
+}
+
+/// "Ver mi primer día" es primario en "Tu avance" cuando ya hay una regla resuelta y no hay otro
+/// primario (el botón a Descuento). Antes de eso, o con Descuento a la vista, es secundario.
+fn variante_primer_dia(hechas: usize, hay_boton_descuento: bool) -> Variante {
+    if hechas > 0 && !hay_boton_descuento {
+        return Variante::Primario;
+    }
+    Variante::Secundario
+}
+
+/// Id del elemento de una regla, para llevar la vista hasta ella.
+fn ancla_de_regla(id: &str) -> String {
+    format!("regla-{id}")
+}
+
 fn clave_auditoria(l: &Auditoria) -> String {
     format!("{}|{}|{}|{}", l.honguito, l.que_hizo, l.permiso, l.cuando)
 }
@@ -297,8 +398,10 @@ pub fn Permisos() -> impl IntoView {
     let confirmando = RwSignal::new(false);
     let pregunta_reinicio = NodeRef::<html::P>::new();
     let aviso_ref = NodeRef::<html::P>::new();
+    let bloque_aviso = NodeRef::<html::Div>::new();
     let personas = estado.corpus.with_value(|c| c.personas.clone());
     let por_grupo = estado.reglas.with_untracked(|r| grupos(r));
+    let primera_regla = primera_regla_id(&por_grupo).map(str::to_string);
 
     let aplicar = {
         let personas = personas.clone();
@@ -340,6 +443,16 @@ pub fn Permisos() -> impl IntoView {
                             let _ = estado.reglas.try_set(nuevas);
                             let _ = en_bandeja.try_update(|v| *v = sin_id(v, &id));
                             let _ = aviso.try_set(aviso_aprobada(&dueno, &regla.dato, false));
+                            // El aviso y el botón a Descuento están arriba: se lleva la vista a ellos
+                            // cuando ya se pintaron.
+                            set_timeout(
+                                move || {
+                                    if let Some(Some(el)) = bloque_aviso.try_get_untracked() {
+                                        desplazar_a(&el);
+                                    }
+                                },
+                                Duration::ZERO,
+                            );
                         },
                         Duration::from_millis(ESPERA_BANDEJA_MS),
                     );
@@ -372,17 +485,22 @@ pub fn Permisos() -> impl IntoView {
         aviso.set("Sigues donde estabas: tus decisiones se quedan.".to_string());
         enfocar_luego(aviso_ref);
     });
-    // Reinicia SOLO las reglas de permisos. Ese cambio se guarda solo: `activar_persistencia`
-    // sigue la sesion completa y vuelve a escribir localStorage al cambiar `estado.reglas`.
-    // El reinicio total (entrevista, fuentes, acciones) vive en la bienvenida, con
-    // `EstadoApp::reiniciar_sesion`; no se llama desde aqui a proposito.
+    // Reinicia las reglas de permisos y las acciones aprobadas o descartadas (se tomaron con un
+    // permiso que ya no existe). La entrevista y las fuentes se quedan: el reinicio total vive en
+    // la bienvenida, con `EstadoApp::reiniciar_sesion`. Este cambio se guarda solo, porque
+    // `activar_persistencia` sigue la sesion completa.
     let reiniciar = Callback::new(move |_| {
         generacion.update(|g| *g = siguiente_generacion(*g));
-        estado.reglas.set(reglas_propuestas());
+        estado.reiniciar_permisos();
         en_bandeja.set(Vec::new());
         confirmando.set(false);
-        aviso.set("Volvimos al principio: las seis reglas esperan tu decisión.".to_string());
+        aviso.set(AVISO_REINICIO.to_string());
         enfocar_luego(aviso_ref);
+    });
+    let al_empezar = Callback::new(move |_| {
+        if let Some(id) = primera_regla.as_deref() {
+            ir_a_regla(id);
+        }
     });
 
     let tarjetas = por_grupo
@@ -432,26 +550,42 @@ pub fn Permisos() -> impl IntoView {
                     <p class="texto-2">
                         {move || format!("{} de {} reglas resueltas.", hechas.get(), total)}
                     </p>
-                    <p
-                        class="texto"
-                        role="status"
-                        aria-live="polite"
-                        tabindex="-1"
-                        style=SIN_ARO
-                        node_ref=aviso_ref
-                    >
-                        {move || aviso.get()}
-                    </p>
+                    <div class="pila ancla-resultado" id=ID_ANCLA_AVISO node_ref=bloque_aviso>
+                        <p
+                            class="texto"
+                            role="status"
+                            aria-live="polite"
+                            tabindex="-1"
+                            style=SIN_ARO
+                            node_ref=aviso_ref
+                        >
+                            {move || aviso.get()}
+                        </p>
+                        {move || {
+                            texto_descuento
+                                .get()
+                                .map(|texto| {
+                                    view! {
+                                        <div>
+                                            <Boton
+                                                texto=texto.to_string()
+                                                variante=Variante::Primario
+                                                al_hacer_clic=al_descuento
+                                            />
+                                        </div>
+                                    }
+                                })
+                        }}
+                    </div>
                     {move || {
-                        texto_descuento
-                            .get()
-                            .map(|texto| {
+                        mostrar_empezar(hechas.get())
+                            .then(|| {
                                 view! {
                                     <div>
                                         <Boton
-                                            texto=texto.to_string()
+                                            texto=TEXTO_EMPEZAR.to_string()
                                             variante=Variante::Primario
-                                            al_hacer_clic=al_descuento
+                                            al_hacer_clic=al_empezar
                                         />
                                     </div>
                                 }
@@ -465,7 +599,7 @@ pub fn Permisos() -> impl IntoView {
                             view! {
                                 <div class="pila" role="group" aria-label="Confirmar reinicio">
                                     <p class="texto" tabindex="-1" style=SIN_ARO node_ref=pregunta_reinicio>
-                                        "¿Volver a empezar? Se borran tus decisiones y las seis reglas quedan pendientes."
+                                        {TEXTO_CONFIRMAR_REINICIO}
                                     </p>
                                     <div class="fila-h">
                                         <Boton
@@ -496,13 +630,21 @@ pub fn Permisos() -> impl IntoView {
                         };
                         Some(vista)
                     }}
-                    <div>
-                        <Boton
-                            texto="Ver mi primer día".to_string()
-                            variante=Variante::Secundario
-                            al_hacer_clic=al_siguiente
-                        />
-                    </div>
+                    {move || {
+                        let variante = variante_primer_dia(
+                            hechas.get(),
+                            texto_descuento.get().is_some(),
+                        );
+                        view! {
+                            <div>
+                                <Boton
+                                    texto="Ver mi primer día".to_string()
+                                    variante=variante
+                                    al_hacer_clic=al_siguiente
+                                />
+                            </div>
+                        }
+                    }}
                 </div>
             </Tarjeta>
             <div class="dos-columnas">
@@ -611,6 +753,10 @@ fn FilaRegla(
         Memo::new(move |_| en_bandeja.with(|v| v.contains(&id)))
     };
     let sofia_decide = inicial.dueno_id == ID_SOFIA;
+    let ancla = ancla_de_regla(&id);
+    let navegar = use_navigate();
+    let consulta = use_query_map();
+    let ir_a_descuento = Callback::new(move |()| navegar(RUTA_DESCUENTO, Default::default()));
     let dato = inicial.dato.clone();
     let area_a = nombre_area(inicial.a);
 
@@ -694,6 +840,7 @@ fn FilaRegla(
         let dueno = dueno.clone();
         let dato = dato.clone();
         let ordenar = ordenar.clone();
+        let id = id.clone();
         move || {
             let r = regla.get()?;
             if esta_en_bandeja.get() {
@@ -728,15 +875,32 @@ fn FilaRegla(
                     />
                 }
                 .into_any(),
-                EstadoRegla::Aprobada => view! {
-                    <BotonRegla
-                        texto="Dejar de compartir".to_string()
-                        aria=format!("Dejar de compartir: {dato}")
-                        variante=Variante::Fantasma
-                        al_hacer_clic=cerrar
-                    />
+                EstadoRegla::Aprobada => {
+                    let desde = consulta.read().get("desde");
+                    let texto_descuento = estado
+                        .reglas
+                        .with(|rs| boton_descuento_en_regla(&id, desde.as_deref(), rs));
+                    view! {
+                        <BotonRegla
+                            texto="Dejar de compartir".to_string()
+                            aria=format!("Dejar de compartir: {dato}")
+                            variante=Variante::Fantasma
+                            al_hacer_clic=cerrar
+                        />
+                        {texto_descuento
+                            .map(|texto| {
+                                view! {
+                                    <BotonRegla
+                                        texto=texto.to_string()
+                                        aria=format!("{texto}: {dato}")
+                                        variante=Variante::Secundario
+                                        al_hacer_clic=ir_a_descuento
+                                    />
+                                }
+                            })}
+                    }
+                    .into_any()
                 }
-                .into_any(),
                 EstadoRegla::Rechazada => view! {
                     <BotonRegla
                         texto="Volver a pedirlo".to_string()
@@ -752,7 +916,7 @@ fn FilaRegla(
     };
 
     view! {
-        <div class="tarjeta-plana pila">
+        <div class="tarjeta-plana pila ancla-resultado" id=ancla tabindex="-1" style=SIN_ARO>
             <div class="fila-cuerpo">
                 <h3 class="titulo-s">{inicial.dato.clone()}</h3>
                 <p class="texto-2">{inicial.por_que.clone()}</p>
@@ -770,6 +934,7 @@ fn FilaRegla(
 mod pruebas {
     use super::*;
     use memoria::corpus::andina;
+    use web_sys::ScrollBehavior;
 
     fn id_de(reglas: &[ReglaCompartir], dato: &str) -> String {
         reglas
@@ -1060,5 +1225,102 @@ mod pruebas {
         unicas.sort();
         unicas.dedup();
         assert_eq!(unicas.len(), claves.len());
+    }
+
+    #[test]
+    fn el_boton_de_descuento_tambien_sale_en_la_regla_de_cartera_y_solo_ahi() {
+        let aprobada = aprobar(&reglas_propuestas(), "fin-ventas-cartera");
+        assert_eq!(
+            boton_descuento_en_regla("fin-ventas-cartera", None, &aprobada),
+            Some("Ver el descuento de Café Altura")
+        );
+        assert_eq!(
+            boton_descuento_en_regla("fin-ventas-cartera", Some("descuento"), &aprobada),
+            Some("Volver a Descuento"),
+            "con ?desde=descuento solo Volver a Descuento"
+        );
+        assert_eq!(
+            boton_descuento_en_regla("fin-ventas-margenes", None, &aprobada),
+            None,
+            "otra regla no lo lleva"
+        );
+        assert_eq!(
+            boton_descuento_en_regla("fin-ventas-cartera", None, &reglas_propuestas()),
+            None,
+            "sin aprobar"
+        );
+        let cerrada = rechazar(&reglas_propuestas(), "fin-ventas-cartera");
+        assert_eq!(
+            boton_descuento_en_regla("fin-ventas-cartera", None, &cerrada),
+            None
+        );
+        let en_nunca = con_nivel(&aprobada, "fin-ventas-cartera", Nivel::Nunca);
+        assert_eq!(
+            boton_descuento_en_regla("fin-ventas-cartera", None, &en_nunca),
+            None
+        );
+    }
+
+    #[test]
+    fn la_regla_de_cartera_es_la_primera_y_el_boton_de_empezar_la_nombra() {
+        let reglas = reglas_propuestas();
+        let g = grupos(&reglas);
+        let primera = primera_regla_id(&g).expect("hay reglas");
+        assert_eq!(primera, ID_REGLA_CARTERA);
+        let dato = &reglas.iter().find(|r| r.id == primera).expect("regla").dato;
+        assert_eq!(dato, "Cartera por cliente");
+        assert_eq!(TEXTO_EMPEZAR, format!("Empezar por {dato}"));
+        assert_eq!(primera_regla_id(&[]), None);
+        assert_eq!(
+            primera_regla_id(&[Grupo {
+                titulo: "vacío".to_string(),
+                ids: Vec::new()
+            }]),
+            None
+        );
+    }
+
+    #[test]
+    fn con_cero_reglas_resueltas_el_primario_es_empezar_y_ver_mi_primer_dia_es_secundario() {
+        assert!(mostrar_empezar(0));
+        assert!(!mostrar_empezar(1));
+        assert_eq!(variante_primer_dia(0, false), Variante::Secundario);
+        assert_eq!(variante_primer_dia(1, false), Variante::Primario);
+        assert_eq!(variante_primer_dia(6, false), Variante::Primario);
+        assert_eq!(
+            variante_primer_dia(1, true),
+            Variante::Secundario,
+            "si ya hay botón a Descuento, ese es el primario"
+        );
+    }
+
+    #[test]
+    fn el_ancla_de_cada_regla_se_arma_con_su_id() {
+        assert_eq!(
+            ancla_de_regla("fin-ventas-cartera"),
+            "regla-fin-ventas-cartera"
+        );
+    }
+
+    #[test]
+    fn el_desplazamiento_al_aviso_es_suave_salvo_con_movimiento_reducido() {
+        assert_eq!(comportamiento_scroll(false), ScrollBehavior::Smooth);
+        assert_eq!(comportamiento_scroll(true), ScrollBehavior::Auto);
+    }
+
+    #[test]
+    fn el_texto_de_reinicio_dice_en_simple_que_tambien_se_borran_las_acciones() {
+        assert!(TEXTO_CONFIRMAR_REINICIO.contains("acciones"));
+        assert!(TEXTO_CONFIRMAR_REINICIO.contains("seis reglas"));
+        assert!(TEXTO_CONFIRMAR_REINICIO.contains("entrevista"));
+        assert!(AVISO_REINICIO.contains("acciones"));
+        for t in [
+            TEXTO_CONFIRMAR_REINICIO,
+            AVISO_REINICIO,
+            TEXTO_EMPEZAR,
+            ID_ANCLA_AVISO,
+        ] {
+            assert!(!t.contains('\u{2014}'), "{t}");
+        }
     }
 }

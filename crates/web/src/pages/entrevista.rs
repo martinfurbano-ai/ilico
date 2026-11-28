@@ -1134,30 +1134,35 @@ fn tarjeta_pregunta(
                         on:input=move |ev| libre.set(event_target_value(&ev))
                     />
                 </div>
-                <div class="fila-h">
-                    <button
-                        type="submit"
-                        class="boton boton-primario"
-                        disabled=move || !puede()
-                        aria-describedby=move || (!puede()).then_some("ayuda-continuar")
-                    >
-                        {if es_ultima { "Terminar" } else { "Continuar" }}
-                    </button>
-                    {(!es_fuentes)
-                        .then(|| {
-                            view! {
-                                <Boton
-                                    texto="Saltar esta".to_string()
-                                    variante=Variante::Fantasma
-                                    al_hacer_clic=saltar
-                                />
-                            }
-                        })}
+                // En el teléfono esta zona queda pegada abajo (clase del coordinador), así
+                // Continuar no se sale de la pantalla aunque la pregunta tenga muchas filas.
+                // El orden en el HTML no cambia: campo, Continuar, Saltar esta, ayuda.
+                <div class="acciones-fijas">
+                    <div class="fila-h">
+                        <button
+                            type="submit"
+                            class="boton boton-primario"
+                            disabled=move || !puede()
+                            aria-describedby=move || (!puede()).then_some("ayuda-continuar")
+                        >
+                            {if es_ultima { "Terminar" } else { "Continuar" }}
+                        </button>
+                        {(!es_fuentes)
+                            .then(|| {
+                                view! {
+                                    <Boton
+                                        texto="Saltar esta".to_string()
+                                        variante=Variante::Fantasma
+                                        al_hacer_clic=saltar
+                                    />
+                                }
+                            })}
+                    </div>
+                    {move || {
+                        ayuda_para_continuar(puede(), es_ultima)
+                            .map(|t| view! { <p class="texto-3" id="ayuda-continuar">{t}</p> })
+                    }}
                 </div>
-                {move || {
-                    ayuda_para_continuar(puede(), es_ultima)
-                        .map(|t| view! { <p class="texto-3" id="ayuda-continuar">{t}</p> })
-                }}
             </form>
         </Tarjeta>
     }
@@ -1598,5 +1603,46 @@ mod pruebas_a19 {
 
     fn corpus_de_prueba_a19() -> Corpus {
         memoria::corpus::andina()
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a22 {
+    const FUENTE: &str = include_str!("entrevista.rs");
+
+    fn cuerpo_de_tarjeta_pregunta() -> &'static str {
+        let desde = FUENTE
+            .split("fn tarjeta_pregunta(")
+            .nth(1)
+            .expect("existe tarjeta_pregunta");
+        desde
+            .split("fn tarjeta_final(")
+            .next()
+            .expect("termina antes de tarjeta_final")
+    }
+
+    #[test]
+    fn las_acciones_van_en_un_contenedor_fijo_despues_del_campo() {
+        let c = cuerpo_de_tarjeta_pregunta();
+        let fijo = c.find("acciones-fijas").expect("falta acciones-fijas");
+        let campo = c.find("<input").expect("falta el campo");
+        assert!(campo < fijo, "el campo se lee antes que las acciones");
+    }
+
+    #[test]
+    fn continuar_se_lee_antes_que_saltar_dentro_del_contenedor_fijo() {
+        let c = cuerpo_de_tarjeta_pregunta();
+        let fijo = c.find("acciones-fijas").expect("falta acciones-fijas");
+        let continuar = c.find("type=\"submit\"").expect("falta Continuar");
+        let saltar = c.find("texto=\"Saltar esta\"").expect("falta Saltar");
+        assert!(fijo < continuar && continuar < saltar);
+    }
+
+    #[test]
+    fn la_ayuda_de_continuar_queda_junto_a_los_botones() {
+        let c = cuerpo_de_tarjeta_pregunta();
+        let fijo = c.find("acciones-fijas").expect("falta acciones-fijas");
+        let ayuda = c.find("id=\"ayuda-continuar\"").expect("falta la ayuda");
+        assert!(fijo < ayuda);
     }
 }

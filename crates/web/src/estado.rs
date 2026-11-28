@@ -57,6 +57,18 @@ impl Sesion {
         }
     }
 
+    /// La misma sesion con las reglas en su propuesta y sin acciones aprobadas ni descartadas.
+    /// Conserva respuestas y fuentes. No toca la entrada.
+    pub fn con_permisos_reiniciados(&self) -> Self {
+        let inicial = Self::inicial();
+        Self {
+            reglas: inicial.reglas,
+            acciones_aprobadas: inicial.acciones_aprobadas,
+            acciones_descartadas: inicial.acciones_descartadas,
+            ..self.clone()
+        }
+    }
+
     /// True si la sesion es distinta de la de quien llega por primera vez: hay algo que seguir.
     pub fn tiene_avance(&self) -> bool {
         *self != Self::inicial()
@@ -394,11 +406,21 @@ impl EstadoApp {
         });
     }
 
+    /// Reinicio de /permisos: las seis reglas vuelven a propuestas y se borran las acciones
+    /// aprobadas o descartadas (se tomaron con un permiso que ya no existe). No toca la
+    /// entrevista ni las fuentes. Ese cambio se guarda solo, porque `activar_persistencia`
+    /// sigue la sesion completa.
+    pub fn reiniciar_permisos(&self) {
+        let nueva = self.sesion_sin_seguir().con_permisos_reiniciados();
+        self.reglas.set(nueva.reglas);
+        self.acciones_aprobadas.set(nueva.acciones_aprobadas);
+        self.acciones_descartadas.set(nueva.acciones_descartadas);
+    }
+
     /// Vuelve todo al principio y borra lo guardado: respuestas y fuentes de la entrevista,
     /// reglas de permisos (las seis quedan propuestas) y acciones aprobadas o descartadas.
     /// Es el reinicio TOTAL y lo llama la bienvenida ("Empezar de nuevo" y "Empezar"). El
-    /// "Volver a empezar" de `/permisos` NO la llama: solo reinicia las reglas, y ese cambio ya
-    /// se guarda solo porque `activar_persistencia` sigue la sesion completa.
+    /// "Volver a empezar" de `/permisos` usa `reiniciar_permisos`, que conserva la entrevista.
     pub fn reiniciar_sesion(&self) {
         let inicial = Sesion::inicial();
         self.reglas.set(inicial.reglas);
@@ -664,12 +686,51 @@ mod tests {
             let estado = EstadoApp::desde_sesion(con_cambios());
             estado.acciones_aprobadas.set(vec!["a".to_string()]);
             estado.acciones_descartadas.set(vec!["b".to_string()]);
-            estado.acciones_aprobadas.set(vec!["a".to_string()]);
             assert_ne!(estado.sesion(), Sesion::inicial());
             estado.reiniciar_sesion();
             assert_eq!(estado.sesion(), Sesion::inicial());
             assert!(estado.acciones_aprobadas.get().is_empty());
             assert!(estado.acciones_descartadas.get().is_empty());
+        });
+    }
+
+    #[test]
+    fn reiniciar_permisos_limpia_reglas_y_acciones_pero_no_la_entrevista() {
+        let sesion = Sesion {
+            acciones_aprobadas: vec!["a".to_string()],
+            acciones_descartadas: vec!["b".to_string()],
+            ..con_cambios()
+        };
+        let copia = sesion.clone();
+        let nueva = sesion.con_permisos_reiniciados();
+        assert_eq!(sesion, copia, "no muta la entrada");
+        assert_eq!(nueva.reglas, reglas_propuestas());
+        assert!(nueva.acciones_aprobadas.is_empty());
+        assert!(nueva.acciones_descartadas.is_empty());
+        assert_eq!(
+            nueva.respuestas, sesion.respuestas,
+            "la entrevista se queda"
+        );
+        assert_eq!(nueva.fuentes, sesion.fuentes, "las fuentes se quedan");
+        assert_eq!(
+            Sesion::inicial().con_permisos_reiniciados(),
+            Sesion::inicial()
+        );
+    }
+
+    #[test]
+    fn reiniciar_permisos_en_el_estado_borra_acciones_de_un_permiso_que_ya_no_existe() {
+        let dueno = Owner::new();
+        dueno.with(|| {
+            let estado = EstadoApp::desde_sesion(con_cambios());
+            estado.acciones_aprobadas.set(vec!["a".to_string()]);
+            estado.acciones_descartadas.set(vec!["b".to_string()]);
+            let respuestas = estado.respuestas.get();
+            estado.reiniciar_permisos();
+            assert_eq!(estado.reglas.get(), reglas_propuestas());
+            assert!(estado.acciones_aprobadas.get().is_empty());
+            assert!(estado.acciones_descartadas.get().is_empty());
+            assert_eq!(estado.respuestas.get(), respuestas);
         });
     }
 }

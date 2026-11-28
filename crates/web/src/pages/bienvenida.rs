@@ -3,7 +3,9 @@
 //! dos caminos: "Seguir donde quedaste" y "Empezar de nuevo". Esta pantalla es el único sitio del
 //! reinicio total de la sesión (`EstadoApp::reiniciar_sesion`).
 
-use leptos::prelude::*;
+use std::time::Duration;
+
+use leptos::{html, prelude::*};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::use_navigate;
@@ -19,6 +21,26 @@ use crate::estado::{EstadoApp, Sesion};
 const RUTA_ENTREVISTA: &str = "/entrevista";
 /// A dónde lleva "Seguir donde quedaste" cuando la entrevista ya terminó o nunca se tocó.
 const RUTA_INICIO: &str = "/inicio";
+
+/// Confirmación en línea de "Empezar de nuevo" (mismo patrón que "Volver a empezar" de /permisos).
+const PREGUNTA_REINICIO: &str = "¿Borrar tus respuestas y decisiones?";
+const BOTON_CONFIRMAR_REINICIO: &str = "Sí, empezar de nuevo";
+const BOTON_CANCELAR_REINICIO: &str = "Cancelar";
+const AVISO_REINICIO_CANCELADO: &str = "Sigues donde estabas: tus respuestas se quedan.";
+/// Sin aro de foco: el foco se mueve al texto para leerlo, no para escribir en él.
+const SIN_ARO: &str = "outline: none";
+
+/// Mueve el foco a un texto que acaba de aparecer, cuando la vista ya se pintó.
+fn enfocar_luego(destino: NodeRef<html::P>) {
+    set_timeout(
+        move || {
+            if let Some(Some(el)) = destino.try_get_untracked() {
+                let _ = el.focus();
+            }
+        },
+        Duration::ZERO,
+    );
+}
 
 /// Lo que va a pasar, en orden, con el tiempo que toma (suman los 4 minutos que promete Celia).
 const PASOS: [(&str, &str, &str); 3] = [
@@ -81,6 +103,20 @@ pub fn Bienvenida() -> impl IntoView {
     let previa = estado.sesion_sin_seguir();
     let ruta_seguir = ruta_para_seguir(&previa);
     let hay_avance = previa.tiene_avance();
+    let confirmando = RwSignal::new(false);
+    let aviso = RwSignal::new(String::new());
+    let pregunta_ref = NodeRef::<html::P>::new();
+    let aviso_ref = NodeRef::<html::P>::new();
+    let pedir_confirmacion = Callback::new(move |_| {
+        confirmando.set(true);
+        enfocar_luego(pregunta_ref);
+    });
+    let cancelar_reinicio = Callback::new(move |_| {
+        confirmando.set(false);
+        aviso.set(AVISO_REINICIO_CANCELADO.to_string());
+        enfocar_luego(aviso_ref);
+    });
+    // El reinicio total solo ocurre aquí, después de confirmar.
     let empezar_de_nuevo = Callback::new(move |_| {
         estado.reiniciar_sesion();
         navegar(RUTA_ENTREVISTA, Default::default());
@@ -91,16 +127,54 @@ pub fn Bienvenida() -> impl IntoView {
             <p class="texto-2">
                 "Ya empezaste tu espacio en este navegador. Puedes seguir o armarlo otra vez."
             </p>
-            <div class="fila-h">
-                <A href=ruta_seguir attr:class="boton boton-primario">
-                    "Seguir donde quedaste"
-                </A>
-                <Boton
-                    texto="Empezar de nuevo".to_string()
-                    variante=Variante::Secundario
-                    al_hacer_clic=empezar_de_nuevo
-                />
-            </div>
+            {move || {
+                if confirmando.get() {
+                    view! {
+                        <div class="pila" role="group" aria-label="Confirmar reinicio">
+                            <p class="texto" tabindex="-1" style=SIN_ARO node_ref=pregunta_ref>
+                                {PREGUNTA_REINICIO}
+                            </p>
+                            <div class="fila-h">
+                                <Boton
+                                    texto=BOTON_CONFIRMAR_REINICIO.to_string()
+                                    variante=Variante::Secundario
+                                    al_hacer_clic=empezar_de_nuevo
+                                />
+                                <Boton
+                                    texto=BOTON_CANCELAR_REINICIO.to_string()
+                                    variante=Variante::Fantasma
+                                    al_hacer_clic=cancelar_reinicio
+                                />
+                            </div>
+                        </div>
+                    }
+                        .into_any()
+                } else {
+                    view! {
+                        <div class="fila-h">
+                            <A href=ruta_seguir attr:class="boton boton-primario">
+                                "Seguir donde quedaste"
+                            </A>
+                            <Boton
+                                texto="Empezar de nuevo".to_string()
+                                variante=Variante::Secundario
+                                al_hacer_clic=pedir_confirmacion
+                            />
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+            <p
+                class="texto-3"
+                role="status"
+                aria-live="polite"
+                tabindex="-1"
+                style=SIN_ARO
+                node_ref=aviso_ref
+            >
+                {move || aviso.get()}
+            </p>
             <p class="texto-3">"Empezar de nuevo borra tus respuestas y decisiones."</p>
         }
         .into_any()
@@ -213,5 +287,43 @@ mod tests {
         for (a, b, c) in PASOS {
             assert!(!a.contains(RAYA) && !b.contains(RAYA) && !c.contains(RAYA));
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a22 {
+    use super::*;
+
+    #[test]
+    fn la_confirmacion_pregunta_con_signos_y_ofrece_dos_salidas() {
+        assert_eq!(PREGUNTA_REINICIO, "¿Borrar tus respuestas y decisiones?");
+        assert_eq!(BOTON_CONFIRMAR_REINICIO, "Sí, empezar de nuevo");
+        assert_eq!(BOTON_CANCELAR_REINICIO, "Cancelar");
+        assert!(AVISO_REINICIO_CANCELADO.contains("se quedan"));
+    }
+
+    #[test]
+    fn los_textos_de_la_confirmacion_no_tienen_raya_larga() {
+        for t in [
+            PREGUNTA_REINICIO,
+            BOTON_CONFIRMAR_REINICIO,
+            BOTON_CANCELAR_REINICIO,
+            AVISO_REINICIO_CANCELADO,
+        ] {
+            assert!(!t.contains('\u{2014}'), "raya larga en: {t}");
+        }
+    }
+
+    #[test]
+    fn el_reinicio_total_solo_se_ejecuta_en_el_callback_de_confirmar() {
+        let fuente = include_str!("bienvenida.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        assert_eq!(sin_pruebas.matches("estado.reiniciar_sesion()").count(), 2);
+        let pide = sin_pruebas
+            .split("let pedir_confirmacion")
+            .nth(1)
+            .and_then(|r| r.split("});").next())
+            .unwrap_or_default();
+        assert!(!pide.contains("reiniciar_sesion"));
     }
 }
