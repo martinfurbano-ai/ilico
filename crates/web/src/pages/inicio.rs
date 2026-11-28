@@ -15,7 +15,7 @@ use memoria::permisos::nivel_para;
 
 use crate::components::{
     AppShell, Avatar, ChipFuente, Cifra, Encabezado, Estado, PanelAprobacion, Tarjeta,
-    sin_cortes_en_codigos,
+    TextoConCodigos,
 };
 use crate::estado::EstadoApp;
 
@@ -283,7 +283,8 @@ fn enlace_de_pedido(accion: &Accion, reglas: &[ReglaCompartir]) -> Option<&'stat
 /// La tarjeta de cartera vencida según lo que Finanzas comparte: sin permiso no hay cifra ni
 /// meta, con resumen la cifra y la meta, y con la cartera completa también el cambio del mes.
 /// Con la cartera cerrada la nota sigue a lo que dijo Martín: si ya dijo que no, no se le pide
-/// otra vez ni se manda a Permisos (allí no hay nada que pedir).
+/// otra vez ni se manda a Permisos desde aquí. Es decisión de producto: Inicio no insiste cuando
+/// Martín ya dijo que no; el camino sigue abierto en el menú Permisos (allí está "Volver a pedirlo").
 fn indicador_cartera(nivel: Nivel, salida: SalidaCartera) -> Indicador {
     let etiqueta = "Cartera vencida";
     match nivel {
@@ -578,8 +579,8 @@ pub fn FilaAccion(
         <div class="fila" style="flex-wrap: wrap; align-items: flex-start">
             <Avatar nombre=accion.agente.clone() agente=true />
             <div class="fila-cuerpo">
-                <span class="fila-titulo">{sin_cortes_en_codigos(&accion.asunto)}</span>
-                <span class="fila-sub">{sin_cortes_en_codigos(&subtitulo)}</span>
+                <span class="fila-titulo"><TextoConCodigos texto=accion.asunto.clone() /></span>
+                <span class="fila-sub"><TextoConCodigos texto=subtitulo.clone() /></span>
                 {resultado}
             </div>
             {accion_fila}
@@ -682,8 +683,8 @@ pub fn Inicio() -> impl IntoView {
         .map(|e| {
             view! {
                 <div class="pila">
-                    <span class="fila-titulo">{sin_cortes_en_codigos(&e.titulo)}</span>
-                    <p class="texto-2">{sin_cortes_en_codigos(&e.detalle)}</p>
+                    <span class="fila-titulo"><TextoConCodigos texto=e.titulo.clone() /></span>
+                    <p class="texto-2"><TextoConCodigos texto=e.detalle.clone() /></p>
                     <ChipFuente cita=e.cita />
                 </div>
             }
@@ -853,8 +854,12 @@ mod tests {
         assert!(TEXTO_VISIBLE_ENLACE_PEDIDO.chars().count() <= 12);
         // WCAG 2.5.3: el nombre accesible empieza por lo que se lee, para el control por voz.
         assert!(TEXTO_ENLACE_PEDIDO.starts_with(TEXTO_VISIBLE_ENLACE_PEDIDO));
-        let fuente = include_str!("inicio.rs");
-        assert!(fuente.contains("aria-label=TEXTO_ENLACE_PEDIDO"));
+        // Solo el código de la página, sin estas pruebas: si no, la prueba se encontraría a sí misma.
+        let codigo = include_str!("inicio.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or_default();
+        assert!(codigo.contains("aria-label=TEXTO_ENLACE_PEDIDO"));
     }
 
     /// Las reglas con la cartera de Finanzas ya aprobada por Martín.

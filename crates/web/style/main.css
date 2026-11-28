@@ -603,3 +603,5 @@ button.chip-fuente .texto-3 { color: var(--tinta-2); }
 /* Ronda 11: textos con versión corta para teléfono (el nombre completo queda en aria-label) */
 .texto-corto { display: none; }
 @media (max-width: 720px) { .texto-largo { display: none; } .texto-corto { display: inline; } }
+/* Ronda 12: códigos como FAC-1019 no se parten en el guion */
+.junto { white-space: nowrap; }

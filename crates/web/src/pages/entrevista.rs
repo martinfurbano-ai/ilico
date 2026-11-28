@@ -580,6 +580,16 @@ pub(super) fn resumen_respuesta(entrada: Entrada, texto: &str, fuentes: &[Fuente
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_nombre_de_cada_fuente_empieza_por_lo_que_se_lee() {
+        // WCAG 2.5.3: quien maneja por voz dice lo que ve ("La uso") y el botón responde.
+        assert_eq!(nombre_opcion_fuente("Gmail", true), "La uso: Gmail");
+        assert_eq!(nombre_opcion_fuente("Gmail", false), "No la uso: Gmail");
+        for activa in [true, false] {
+            assert!(nombre_opcion_fuente("Drive", activa).starts_with(texto_opcion_fuente(activa)));
+        }
+    }
     use memoria::fecha::HOY;
     use memoria::model::{Area, Registro};
 
@@ -991,6 +1001,17 @@ fn alternar_fuente(estado: EstadoApp, fuente: Fuente) {
     estado.fuentes_conectadas.set(nuevas);
 }
 
+/// Lo que se lee en el botón de cada fuente de la pregunta 3.
+fn texto_opcion_fuente(activa: bool) -> &'static str {
+    if activa { "La uso" } else { "No la uso" }
+}
+
+/// Nombre accesible del botón: empieza por lo que se lee y sigue con la fuente. El texto ya dice
+/// el estado, así que el botón no lleva además aria-pressed.
+fn nombre_opcion_fuente(nombre: &str, activa: bool) -> String {
+    format!("{}: {nombre}", texto_opcion_fuente(activa))
+}
+
 /// Pregunta 3: una fila por fuente de Laura y Zoom al final, con "Conectar Zoom".
 fn filas_fuentes(estado: EstadoApp) -> impl IntoView {
     let filas = FUENTES_DE_LAURA
@@ -1004,11 +1025,10 @@ fn filas_fuentes(estado: EstadoApp) -> impl IntoView {
                         type="button"
                         class="opcion"
                         style=ALTO_TACTIL
-                        aria-label=format!("Usar {nombre}")
-                        aria-pressed=move || activa().to_string()
+                        aria-label=move || nombre_opcion_fuente(nombre, activa())
                         on:click=move |_| alternar_fuente(estado, fuente)
                     >
-                        {move || if activa() { "La uso" } else { "No la uso" }}
+                        {move || texto_opcion_fuente(activa())}
                     </button>
                 </Fila>
             }

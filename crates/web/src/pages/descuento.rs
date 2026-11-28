@@ -26,7 +26,7 @@ use super::enfriandose::{
 use super::visita::Puntos;
 use crate::components::{
     AppShell, ChipFuente, DeDondeSalio, Encabezado, Estado, Fila, Pensando, Tarjeta,
-    sin_cortes_en_codigos,
+    TextoConCodigos,
 };
 use crate::estado::{ESPERA_BANDEJA_MS, EstadoApp};
 
@@ -806,7 +806,7 @@ fn Veredicto(
         view! {
             <div class="tarjeta-plana pila">
                 <span class="etiqueta">"Condición"</span>
-                <p class="texto">{sin_cortes_en_codigos(&c)}</p>
+                <p class="texto"><TextoConCodigos texto=c.clone() /></p>
             </div>
         }
     });
@@ -816,7 +816,7 @@ fn Veredicto(
         <section class="tarjeta subir" aria-labelledby=ID_VEREDICTO>
             <span class="etiqueta">"Lo que recomienda tu cerebro"</span>
             <h2 class="titulo-l" id=ID_VEREDICTO tabindex="-1" style="outline: none">
-                {sin_cortes_en_codigos(&decision.veredicto)}
+                <TextoConCodigos texto=decision.veredicto.clone() />
             </h2>
             <div class="fila-h" style="gap: 32px">
                 <div class="pila" style="gap: 4px">
@@ -909,7 +909,7 @@ fn AtajoPaso(accion: Accion, texto: String) -> impl IntoView {
             {move || {
                 pendiente
                     .get()
-                    .then(|| view! { <AccionRevisable accion=accion.clone() texto=texto.clone() /> })
+                    .then(|| view! { <AccionRevisable accion=accion.clone() texto=texto.clone() foco_en_la_pagina=true /> })
             }}
         </div>
     }
@@ -928,9 +928,9 @@ fn PasoAccion(
     view! {
         <div class="pila">
             <span class="etiqueta">{format!("Paso {numero}")}</span>
-            <span class="fila-titulo">{sin_cortes_en_codigos(&titulo)}</span>
-            <span class="fila-sub">{sin_cortes_en_codigos(&detalle)}</span>
-            <AccionRevisable accion=accion texto=boton principal=principal />
+            <span class="fila-titulo"><TextoConCodigos texto=titulo.clone() /></span>
+            <span class="fila-sub"><TextoConCodigos texto=detalle.clone() /></span>
+            <AccionRevisable accion=accion texto=boton principal=principal foco_en_la_pagina=true />
         </div>
     }
 }
@@ -1063,7 +1063,7 @@ fn Comite(decisiones: Vec<Decision>) -> impl IntoView {
             let cita = cita_decision(&d);
             view! {
                 <div class="pila">
-                    <p class="texto">{sin_cortes_en_codigos(&d.titulo)}</p>
+                    <p class="texto"><TextoConCodigos texto=d.titulo.clone() /></p>
                     <div class="fuentes">
                         <ChipFuente cita=cita />
                     </div>

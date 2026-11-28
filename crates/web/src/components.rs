@@ -30,27 +30,66 @@ pub enum TamanoAvatar {
     Grande,
 }
 
-/// El mismo texto con el guion de los códigos (FAC-1019) cambiado por el guion no separable
-/// U+2011, para que en pantalla angosta el código no se parta en "FAC-" y "1019". Solo cambia el
-/// guion que va entre una letra mayúscula y una cifra; se usa al mostrar, nunca en lo guardado ni
-/// en lo que se busca.
-pub fn sin_cortes_en_codigos(texto: &str) -> String {
-    let letras: Vec<char> = texto.chars().collect();
-    letras
-        .iter()
-        .enumerate()
-        .map(|(i, &c)| {
-            let entre_mayuscula_y_cifra = c == '-'
-                && i > 0
-                && letras[i - 1].is_ascii_uppercase()
-                && letras.get(i + 1).is_some_and(char::is_ascii_digit);
-            if entre_mayuscula_y_cifra {
-                '\u{2011}'
-            } else {
-                c
-            }
+/// Un trozo de texto: normal, o un código como FAC-1019 que no debe partirse al envolver la línea.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Segmento {
+    Texto(String),
+    Codigo(String),
+}
+
+/// El texto partido en segmentos. Un código es una o más mayúsculas pegadas a un guion y a una o
+/// más cifras (FAC-1019, OC-77); lo demás es texto normal. Unidos en orden, los segmentos dan
+/// exactamente el texto de entrada (el guion sigue siendo el ASCII de siempre). Texto vacío da
+/// una lista vacía. Es solo para mostrar: nada guardado ni buscado cambia.
+pub fn segmentos_con_codigos(texto: &str) -> Vec<Segmento> {
+    let letras: Vec<(usize, char)> = texto.char_indices().collect();
+    let byte = |i: usize| letras.get(i).map_or(texto.len(), |&(b, _)| b);
+    let mut segmentos = Vec::new();
+    let mut desde = 0;
+    let mut i = 0;
+    while i < letras.len() {
+        let es_guion_de_codigo = letras[i].1 == '-'
+            && i > desde
+            && letras[i - 1].1.is_ascii_uppercase()
+            && letras.get(i + 1).is_some_and(|&(_, c)| c.is_ascii_digit());
+        if !es_guion_de_codigo {
+            i += 1;
+            continue;
+        }
+        let mut inicio = i;
+        while inicio > desde && letras[inicio - 1].1.is_ascii_uppercase() {
+            inicio -= 1;
+        }
+        let mut fin = i + 1;
+        while letras.get(fin).is_some_and(|&(_, c)| c.is_ascii_digit()) {
+            fin += 1;
+        }
+        if inicio > desde {
+            segmentos.push(Segmento::Texto(
+                texto[byte(desde)..byte(inicio)].to_string(),
+            ));
+        }
+        segmentos.push(Segmento::Codigo(texto[byte(inicio)..byte(fin)].to_string()));
+        desde = fin;
+        i = fin;
+    }
+    if desde < letras.len() {
+        segmentos.push(Segmento::Texto(texto[byte(desde)..].to_string()));
+    }
+    segmentos
+}
+
+/// El texto con cada código (FAC-1019) en un span "junto" (sin cortes de línea). El guion es el
+/// ASCII normal: copiar, buscar con Ctrl+F y leer con lector de pantalla funcionan igual.
+#[component]
+pub fn TextoConCodigos(#[prop(into)] texto: String) -> impl IntoView {
+    segmentos_con_codigos(&texto)
+        .into_iter()
+        .map(|segmento| match segmento {
+            Segmento::Texto(t) => t.into_any(),
+            Segmento::Codigo(c) => view! { <span class="junto">{c}</span> }.into_any(),
         })
-        .collect()
+        .collect_view()
 }
 
 /// Alto mínimo táctil de 44 px (la hoja de estilos todavía da 42 px a .boton y 41 px a .nav-item).
@@ -303,8 +342,8 @@ pub fn Encabezado(
     view! {
         <header class="encabezado subir">
             <span class="etiqueta">{etiqueta}</span>
-            <h1 class="titulo-xl">{sin_cortes_en_codigos(&titulo)}</h1>
-            {bajada.map(|b| view! { <p class="bajada">{sin_cortes_en_codigos(&b)}</p> })}
+            <h1 class="titulo-xl"><TextoConCodigos texto=titulo.clone() /></h1>
+            {bajada.map(|b| view! { <p class="bajada"><TextoConCodigos texto=b.clone() /></p> })}
         </header>
     }
 }
@@ -314,7 +353,7 @@ pub fn Tarjeta(#[prop(optional)] titulo: Option<String>, children: Children) -> 
     let nombre = titulo.clone();
     view! {
         <section class="tarjeta subir" aria-label=nombre>
-            {titulo.map(|t| view! { <h2 class="titulo-m">{sin_cortes_en_codigos(&t)}</h2> })}
+            {titulo.map(|t| view! { <h2 class="titulo-m"><TextoConCodigos texto=t.clone() /></h2> })}
             {children()}
         </section>
     }
@@ -361,7 +400,7 @@ pub fn Estado(texto: String, tono: Tono) -> impl IntoView {
         Tono::Riesgo => "estado estado-riesgo",
         Tono::Neutro => "estado",
     };
-    view! { <span class=clase>{sin_cortes_en_codigos(&texto)}</span> }
+    view! { <span class=clase><TextoConCodigos texto=texto.clone() /></span> }
 }
 
 /// Avatar con iniciales. Los honguitos (agente = true) usan el orbe de color.
@@ -395,8 +434,8 @@ pub fn Fila(titulo: String, subtitulo: String, children: Children) -> impl IntoV
     view! {
         <div class="fila">
             <div class="fila-cuerpo">
-                <span class="fila-titulo">{sin_cortes_en_codigos(&titulo)}</span>
-                <span class="fila-sub">{sin_cortes_en_codigos(&subtitulo)}</span>
+                <span class="fila-titulo"><TextoConCodigos texto=titulo.clone() /></span>
+                <span class="fila-sub"><TextoConCodigos texto=subtitulo.clone() /></span>
             </div>
             {children()}
         </div>
@@ -588,8 +627,8 @@ pub fn ChipFuente(cita: Cita) -> impl IntoView {
     view! {
         <span class="chip-fuente">
             <Icono forma=Forma::DeFuente(cita.fuente) pequeno=true nombre=nombre.to_string() />
-            <span>{sin_cortes_en_codigos(&cita.ubicacion)}</span>
-            {detalle.map(|d| view! { <span class="mono">{sin_cortes_en_codigos(&d)}</span> })}
+            <span><TextoConCodigos texto=cita.ubicacion.clone() /></span>
+            {detalle.map(|d| view! { <span class="mono"><TextoConCodigos texto=d.clone() /></span> })}
         </span>
     }
 }
@@ -765,7 +804,7 @@ fn CuerpoAprobacion(
                 />
             </div>
             <h2 class="titulo-m" id=ID_TITULO_APROBACION>
-                {sin_cortes_en_codigos(&accion.asunto)}
+                <TextoConCodigos texto=accion.asunto.clone() />
             </h2>
             <dl class="campo">
                 <dt>"Para"</dt>
@@ -788,7 +827,7 @@ fn CuerpoAprobacion(
                     }
                     .into_any()
                 } else {
-                    view! { <div class="borrador">{move || sin_cortes_en_codigos(&texto.get())}</div> }.into_any()
+                    view! { <div class="borrador">{move || view! { <TextoConCodigos texto=texto.get() /> }}</div> }.into_any()
                 }
             }}
             <DeDondeSalio citas=accion.fuentes.clone() />
@@ -1095,20 +1134,29 @@ pub fn AppShell(children: Children) -> impl IntoView {
 #[cfg(test)]
 mod pruebas {
     #[test]
-    fn un_codigo_de_factura_no_se_parte_en_el_guion() {
-        use super::sin_cortes_en_codigos;
-        let con = sin_cortes_en_codigos("Recordatorio de pago, FAC-1019");
-        assert_eq!(con, "Recordatorio de pago, FAC\u{2011}1019");
-        assert!(!con.contains('-'));
+    fn un_codigo_de_factura_sale_como_segmento_aparte_con_guion_normal() {
+        use super::{Segmento, segmentos_con_codigos};
         assert_eq!(
-            sin_cortes_en_codigos("FAC-1019 y FAC-1032 vencen"),
-            "FAC\u{2011}1019 y FAC\u{2011}1032 vencen"
+            segmentos_con_codigos("Recordatorio de pago, FAC-1019"),
+            vec![
+                Segmento::Texto("Recordatorio de pago, ".to_string()),
+                Segmento::Codigo("FAC-1019".to_string()),
+            ]
+        );
+        assert_eq!(
+            segmentos_con_codigos("FAC-1019 y FAC-1032 vencen"),
+            vec![
+                Segmento::Codigo("FAC-1019".to_string()),
+                Segmento::Texto(" y ".to_string()),
+                Segmento::Codigo("FAC-1032".to_string()),
+                Segmento::Texto(" vencen".to_string()),
+            ]
         );
     }
 
     #[test]
-    fn solo_cambia_el_guion_entre_mayuscula_y_cifra() {
-        use super::sin_cortes_en_codigos;
+    fn el_texto_sin_codigos_es_un_solo_segmento() {
+        use super::{Segmento, segmentos_con_codigos};
         for intacto in [
             "café-bar",
             "Laura-2",
@@ -1117,23 +1165,58 @@ mod pruebas {
             "28-11",
             "2-A",
             "FAC - 1019",
+            "FAC-",
             "ida-y-vuelta",
-            "",
             "Sin códigos aquí.",
         ] {
-            assert_eq!(sin_cortes_en_codigos(intacto), intacto);
+            assert_eq!(
+                segmentos_con_codigos(intacto),
+                vec![Segmento::Texto(intacto.to_string())],
+                "{intacto}"
+            );
         }
+        assert!(segmentos_con_codigos("").is_empty());
     }
 
     #[test]
-    fn sin_cortes_devuelve_un_texto_nuevo_y_no_toca_la_entrada() {
-        use super::sin_cortes_en_codigos;
-        let original = String::from("Paga la FAC-1019 hoy");
+    fn el_codigo_toma_las_mayusculas_de_antes_y_las_cifras_de_despues() {
+        use super::{Segmento, segmentos_con_codigos};
+        assert_eq!(
+            segmentos_con_codigos("(OC-77), PED-0042."),
+            vec![
+                Segmento::Texto("(".to_string()),
+                Segmento::Codigo("OC-77".to_string()),
+                Segmento::Texto("), ".to_string()),
+                Segmento::Codigo("PED-0042".to_string()),
+                Segmento::Texto(".".to_string()),
+            ]
+        );
+        // Solo la mayúscula pegada al guion entra en el código, como la regla de antes.
+        assert_eq!(
+            segmentos_con_codigos("iPhoneX-1"),
+            vec![
+                Segmento::Texto("iPhone".to_string()),
+                Segmento::Codigo("X-1".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn los_segmentos_no_tocan_la_entrada_y_unidos_dan_el_mismo_texto() {
+        use super::{Segmento, segmentos_con_codigos};
+        let original = String::from("Paga la FAC-1019 hoy, y la NC-7 mañana. Ñandú-3");
         let copia = original.clone();
-        let nuevo = sin_cortes_en_codigos(&original);
+        let segmentos = segmentos_con_codigos(&original);
         assert_eq!(original, copia);
-        assert_ne!(nuevo, original);
-        assert_eq!(nuevo.chars().count(), original.chars().count());
+        let unido: String = segmentos
+            .iter()
+            .map(|s| match s {
+                Segmento::Texto(t) | Segmento::Codigo(t) => t.as_str(),
+            })
+            .collect();
+        assert_eq!(unido, original);
+        assert!(!unido.contains('\u{2011}'));
+        assert!(segmentos.contains(&Segmento::Codigo("FAC-1019".to_string())));
     }
 
     #[test]

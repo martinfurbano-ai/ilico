@@ -7,12 +7,13 @@
 
 use std::time::Duration;
 
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use memoria::fecha::HOY;
 use memoria::model::{Accion, Area, ClienteFrio, Persona, TipoAccion, Tono};
 use memoria::motor::clientes_enfriandose;
+use wasm_bindgen::JsCast;
 
 use crate::components::{
     AppShell, Avatar, Boton, Cifra, DeDondeSalio, Encabezado, Estado, PanelAprobacion, Pensando,
@@ -248,6 +249,51 @@ pub(super) fn mensaje_del_paso(revision: Revision, resultado: &str) -> Option<(S
     }
 }
 
+/// A dónde va el foco cuando una acción cambia de estado dentro de su propia fila.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DestinoFoco {
+    Ninguno,
+    /// El botón que volvió a la fila (el de abrir el panel).
+    BotonDeLaFila,
+}
+
+/// Al deshacer un descarte el botón "Deshacer" sale del DOM y el foco cae a BODY: se lleva al
+/// botón restituido. En los demás cambios el foco ya lo maneja quien abrió o cerró el panel, y
+/// si la página maneja su propio foco (`foco_en_la_pagina`) la fila no lo mueve.
+pub(super) fn foco_al_cambiar_revision(
+    antes: Revision,
+    ahora: Revision,
+    foco_en_la_pagina: bool,
+) -> DestinoFoco {
+    match (antes, ahora) {
+        (Revision::Descartada, Revision::Pendiente) if !foco_en_la_pagina => {
+            DestinoFoco::BotonDeLaFila
+        }
+        _ => DestinoFoco::Ninguno,
+    }
+}
+
+/// Espera antes de enfocar el botón restituido: que la fila ya se haya repintado. En /descuento la
+/// fila no mueve el foco (`foco_en_la_pagina`), así que no compite con "Lo que sigue".
+const ESPERA_FOCO_BOTON: Duration = Duration::from_millis(10);
+
+/// Enfoca el primer botón de la fila cuando la fila ya se repintó. Si la fila ya no existe, no hace
+/// nada.
+fn enfocar_boton_de(fila: NodeRef<html::Div>) {
+    set_timeout(
+        move || {
+            let boton = fila
+                .get_untracked()
+                .and_then(|f| f.query_selector("button").ok().flatten())
+                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
+            if let Some(boton) = boton {
+                let _ = boton.focus();
+            }
+        },
+        ESPERA_FOCO_BOTON,
+    );
+}
+
 /// Botón que abre el panel de aprobación de una acción. Después de aprobar muestra qué pasó
 /// (y que el envío es de Sofía); después de descartar permite deshacer. Solo el mensaje corto es
 /// región viva (montada desde el principio para que se anuncie y vacía en reposo): los botones y
@@ -258,6 +304,9 @@ pub(super) fn AccionRevisable(
     accion: Accion,
     #[prop(into)] texto: String,
     #[prop(optional)] principal: bool,
+    /// La página mueve el foco por su cuenta (por ejemplo /descuento a "Lo que sigue").
+    #[prop(optional)]
+    foco_en_la_pagina: bool,
 ) -> impl IntoView {
     let estado = EstadoApp::usar();
     let abierto = RwSignal::new(false);
@@ -288,9 +337,20 @@ pub(super) fn AccionRevisable(
     });
     let id_deshacer = accion.id.clone();
     let deshacer = Callback::new(move |()| deshacer_descarte(estado, &id_deshacer));
+    let fila = NodeRef::<html::Div>::new();
+    Effect::new(move |antes: Option<Revision>| {
+        let ahora = revision.get();
+        if let Some(antes) = antes
+            && foco_al_cambiar_revision(antes, ahora, foco_en_la_pagina)
+                == DestinoFoco::BotonDeLaFila
+        {
+            enfocar_boton_de(fila);
+        }
+        ahora
+    });
 
     view! {
-        <div class="fila-h">
+        <div class="fila-h" node_ref=fila>
             // El mensaje va primero cuando existe; vacío sale del flujo y no deja hueco en la fila.
             <span
                 role="status"
@@ -776,6 +836,35 @@ mod pruebas_a15 {
 #[cfg(test)]
 mod pruebas_a38 {
     use super::*;
+
+    #[test]
+    fn al_deshacer_el_foco_vuelve_al_boton_restituido_y_en_ningun_otro_cambio() {
+        use super::{DestinoFoco, foco_al_cambiar_revision};
+        use Revision::{Aprobada, Descartada, Pendiente};
+        assert_eq!(
+            foco_al_cambiar_revision(Descartada, Pendiente, false),
+            DestinoFoco::BotonDeLaFila
+        );
+        // Si la página maneja su propio foco (/descuento lo lleva a "Lo que sigue"), la fila no
+        // compite con ella.
+        assert_eq!(
+            foco_al_cambiar_revision(Descartada, Pendiente, true),
+            DestinoFoco::Ninguno
+        );
+        for (antes, ahora) in [
+            (Pendiente, Descartada),
+            (Pendiente, Aprobada),
+            (Pendiente, Pendiente),
+            (Descartada, Descartada),
+            (Aprobada, Aprobada),
+        ] {
+            assert_eq!(
+                foco_al_cambiar_revision(antes, ahora, false),
+                DestinoFoco::Ninguno,
+                "{antes:?} a {ahora:?}"
+            );
+        }
+    }
 
     #[test]
     fn un_paso_en_reposo_no_lleva_texto_vivo_y_resuelto_dice_lo_que_paso() {
