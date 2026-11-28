@@ -18,7 +18,7 @@ use crate::components::{
 };
 use crate::estado::EstadoApp;
 
-use super::descuento::{SalidaCartera, salida_de_cartera};
+use super::descuento::{CAMBIA_EL_NIVEL, MARTIN_NO_COMPARTE, SalidaCartera, salida_de_cartera};
 
 /// Un cliente sin respuesta hace al menos este número de días cuenta como "se enfría".
 const DIAS_FRIO: i64 = 14;
@@ -226,6 +226,8 @@ pub struct Indicador {
     pub valor: &'static str,
     pub nota: String,
     pub tono: Tono,
+    /// A dónde lleva el botón corto de la tarjeta, si hay algo que hacer allí.
+    pub enlace: Option<&'static str>,
 }
 
 /// Pedidos a tiempo del mes, con espacio duro antes del signo.
@@ -233,6 +235,9 @@ const PEDIDOS_A_TIEMPO: &str = "96\u{a0}%";
 /// En lugar de la cifra de cartera vencida cuando Finanzas no la comparte con Ventas.
 const SIN_CARTERA_VALOR: &str = "Finanzas aún no la comparte";
 const SIN_CARTERA_NOTA: &str = "Pídele el sí a Martín en Permisos.";
+/// El botón corto de la tarjeta de cartera cerrada: lleva a Permisos, donde se pide o se cambia.
+const RUTA_PERMISOS: &str = "/permisos";
+const TEXTO_BOTON_PERMISOS: &str = "Ir a Permisos";
 /// Lo que Ventas lee de la cartera de Finanzas, para emparejar con `nivel_para`.
 const DATO_CARTERA: &str = "cartera";
 
@@ -241,7 +246,7 @@ const PREFIJO_PEDIDO_A_MARTIN: &str = "acc-pedido-martin-";
 
 /// Dónde se revisa el pedido a Martín por la cartera cerrada, y cómo se llama el enlace.
 const RUTA_DESCUENTO: &str = "/descuento";
-const TEXTO_ENLACE_PEDIDO: &str = "Ver el pedido en Descuentos";
+const TEXTO_ENLACE_PEDIDO: &str = "Ver pedido en Descuentos";
 /// Lo que se lee en el botón; el nombre completo de arriba va en aria-label.
 const TEXTO_VISIBLE_ENLACE_PEDIDO: &str = "Ver pedido";
 
@@ -276,26 +281,40 @@ fn enlace_de_pedido(accion: &Accion, reglas: &[ReglaCompartir]) -> Option<&'stat
 
 /// La tarjeta de cartera vencida según lo que Finanzas comparte: sin permiso no hay cifra ni
 /// meta, con resumen la cifra y la meta, y con la cartera completa también el cambio del mes.
-fn indicador_cartera(nivel: Nivel) -> Indicador {
+/// Con la cartera cerrada la nota sigue a lo que dijo Martín: si ya dijo que no, no se le pide
+/// otra vez ni se manda a Permisos (allí no hay nada que pedir).
+fn indicador_cartera(nivel: Nivel, salida: SalidaCartera) -> Indicador {
     let etiqueta = "Cartera vencida";
     match nivel {
-        Nivel::Nunca => Indicador {
-            etiqueta,
-            valor: SIN_CARTERA_VALOR,
-            nota: SIN_CARTERA_NOTA.to_string(),
-            tono: Tono::Neutro,
-        },
+        Nivel::Nunca => {
+            let (nota, enlace) = match salida {
+                SalidaCartera::Rechazada => (MARTIN_NO_COMPARTE, None),
+                SalidaCartera::EnNunca => (CAMBIA_EL_NIVEL, Some(RUTA_PERMISOS)),
+                SalidaCartera::PedirAqui | SalidaCartera::Otro => {
+                    (SIN_CARTERA_NOTA, Some(RUTA_PERMISOS))
+                }
+            };
+            Indicador {
+                etiqueta,
+                valor: SIN_CARTERA_VALOR,
+                nota: nota.to_string(),
+                tono: Tono::Neutro,
+                enlace,
+            }
+        }
         Nivel::SoloResumen => Indicador {
             etiqueta,
             valor: "$38M",
             nota: "Meta por debajo de $15M".to_string(),
             tono: Tono::Riesgo,
+            enlace: None,
         },
         Nivel::Completo => Indicador {
             etiqueta,
             valor: "$38M",
             nota: "Meta por debajo de $15M, +$9M vs. octubre".to_string(),
             tono: Tono::Riesgo,
+            enlace: None,
         },
     }
 }
@@ -315,18 +334,18 @@ pub fn indicadores(hoy: Fecha, reglas: &[ReglaCompartir]) -> Vec<Indicador> {
             valor: "$412M",
             nota: format!("Meta $450M, faltan {dias}"),
             tono: Tono::Atencion,
+            enlace: None,
         },
-        indicador_cartera(nivel_para(
-            reglas,
-            Area::Finanzas,
-            Area::Ventas,
-            DATO_CARTERA,
-        )),
+        indicador_cartera(
+            nivel_para(reglas, Area::Finanzas, Area::Ventas, DATO_CARTERA),
+            salida_de_cartera(reglas),
+        ),
         Indicador {
             etiqueta: "Pedidos a tiempo",
             valor: PEDIDOS_A_TIEMPO,
             nota: format!("Meta {}, +2 puntos vs. octubre", pct_texto(95)),
             tono: Tono::Bien,
+            enlace: None,
         },
     ]
 }
@@ -583,6 +602,20 @@ pub fn FilaAccion(
 // Pantalla
 // ---------------------------------------------------------------------------
 
+/// Una cifra con su botón corto (44 px de alto) para lo que se puede hacer ya, en la misma tarjeta
+/// de vidrio que las demás cifras.
+#[component]
+fn CifraConEnlace(k: Indicador, ruta: &'static str) -> impl IntoView {
+    view! {
+        <div class="tarjeta subir">
+            <span class="etiqueta">{k.etiqueta}</span>
+            <span class="cifra">{k.valor}</span>
+            <Estado texto=k.nota tono=k.tono />
+            <a class="boton boton-secundario" href=ruta>{TEXTO_BOTON_PERMISOS}</a>
+        </div>
+    }
+}
+
 #[component]
 pub fn Inicio() -> impl IntoView {
     let ap = Aprobacion::nueva();
@@ -661,8 +694,10 @@ pub fn Inicio() -> impl IntoView {
             .reglas
             .with(|r| indicadores(HOY, r))
             .into_iter()
-            .map(|k| {
-                view! { <Cifra valor=k.valor.to_string() etiqueta=k.etiqueta.to_string() nota=k.nota tono=k.tono /> }
+            .map(|k| match k.enlace {
+                Some(ruta) => view! { <CifraConEnlace k=k ruta=ruta /> }.into_any(),
+                None => view! { <Cifra valor=k.valor.to_string() etiqueta=k.etiqueta.to_string() nota=k.nota tono=k.tono /> }
+                    .into_any(),
             })
             .collect_view()
     };
@@ -809,12 +844,16 @@ mod tests {
         // Los demás borradores nunca cambian de destino.
         let otro = accion("acc-borrador-1", TipoAccion::BorradorCorreo, None);
         assert_eq!(enlace_de_pedido(&otro, &propuestas), None);
-        assert_eq!(TEXTO_ENLACE_PEDIDO, "Ver el pedido en Descuentos");
+        assert_eq!(TEXTO_ENLACE_PEDIDO, "Ver pedido en Descuentos");
         assert!(!TEXTO_ENLACE_PEDIDO.contains('\u{2014}'));
         // En el teléfono la fila tiene poco ancho: el texto visible es tan corto como los "Ver" de
         // las otras filas y el nombre completo va en aria-label.
         assert_eq!(TEXTO_VISIBLE_ENLACE_PEDIDO, "Ver pedido");
         assert!(TEXTO_VISIBLE_ENLACE_PEDIDO.chars().count() <= 12);
+        // WCAG 2.5.3: el nombre accesible empieza por lo que se lee, para el control por voz.
+        assert!(TEXTO_ENLACE_PEDIDO.starts_with(TEXTO_VISIBLE_ENLACE_PEDIDO));
+        let fuente = include_str!("inicio.rs");
+        assert!(fuente.contains("aria-label=TEXTO_ENLACE_PEDIDO"));
     }
 
     /// Las reglas con la cartera de Finanzas ya aprobada por Martín.
@@ -1019,6 +1058,57 @@ mod tests {
             // Las otras dos cifras no dependen de Finanzas.
             assert_eq!((k[0].valor, k[2].valor), ("$412M", "96\u{a0}%"));
         }
+    }
+
+    #[test]
+    fn la_nota_de_la_cartera_cerrada_sigue_a_lo_que_dijo_martin() {
+        let nota = |reglas: &[ReglaCompartir]| indicadores(HOY, reglas)[1].nota.clone();
+        // Todavía puede decir que sí: se le pide en Permisos.
+        for reglas in [
+            Vec::new(),
+            reglas_propuestas(),
+            cartera(EstadoRegla::Propuesta, Nivel::SoloResumen),
+        ] {
+            assert_eq!(nota(&reglas), "Pídele el sí a Martín en Permisos.");
+        }
+        // Ya dijo que no: no se le pide otra vez.
+        assert_eq!(
+            nota(&cartera(EstadoRegla::Rechazada, Nivel::Completo)),
+            "Martín no comparte la cartera con Ventas."
+        );
+        assert_eq!(
+            nota(&cartera(EstadoRegla::Rechazada, Nivel::Nunca)),
+            "Martín no comparte la cartera con Ventas."
+        );
+        // El nivel es Nunca: aunque diga que sí, sigue cerrada hasta cambiarlo.
+        for estado in [EstadoRegla::Propuesta, EstadoRegla::Aprobada] {
+            assert_eq!(
+                nota(&cartera(estado, Nivel::Nunca)),
+                "Cambia el nivel de la cartera en Permisos."
+            );
+        }
+    }
+
+    #[test]
+    fn la_tarjeta_cerrada_lleva_a_permisos_solo_si_hay_algo_que_hacer_ahi() {
+        let enlace = |reglas: &[ReglaCompartir]| indicadores(HOY, reglas)[1].enlace;
+        assert_eq!(enlace(&reglas_propuestas()), Some("/permisos"));
+        assert_eq!(enlace(&Vec::new()), Some("/permisos"));
+        assert_eq!(
+            enlace(&cartera(EstadoRegla::Aprobada, Nivel::Nunca)),
+            Some("/permisos")
+        );
+        // Martín ya dijo que no: no hay nada que pedir en Permisos.
+        assert_eq!(
+            enlace(&cartera(EstadoRegla::Rechazada, Nivel::Completo)),
+            None
+        );
+        // Con la cifra a la vista no sobra ningún botón.
+        assert_eq!(
+            enlace(&cartera(EstadoRegla::Aprobada, Nivel::SoloResumen)),
+            None
+        );
+        assert_eq!(indicadores(HOY, &reglas_propuestas())[0].enlace, None);
     }
 
     #[test]

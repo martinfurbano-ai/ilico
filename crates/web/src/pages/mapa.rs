@@ -61,6 +61,8 @@ const CIFRAS: [(Fuente, &str); 4] = [
     (Fuente::Reunion, "Reuniones"),
     (Fuente::Slack, "Canales de Slack"),
 ];
+/// La invitación a seguir, junto al botón que lleva a Permisos.
+const SIGUIENTE_PASO: &str = "Siguiente paso: decidir qué comparte cada área.";
 const SUGERENCIA: &str = "Toca una fuente o un nombre para ver con qué se cruza.";
 const VACIO: &str =
     "Laura ya conectó estas fuentes. Celia empieza a leerlas con tu primera respuesta.";
@@ -863,16 +865,13 @@ pub fn Mapa() -> impl IntoView {
                 titulo="Dónde vive lo que sabe Andina".to_string()
                 bajada="Celia leyó las fuentes que Laura conectó. Toca una fuente o un nombre y verás con qué se cruza.".to_string()
             />
-            <div class="fila-h solo-telefono">
+            <div class="fila-h">
+                <p class="texto-2">{SIGUIENTE_PASO}</p>
                 <Boton texto="Definir permisos".to_string() variante=Variante::Primario al_hacer_clic=ir_a_permisos />
             </div>
             <div class="dos-columnas">
                 <div class="pila">
                     <MapaVivo fuentes=fuentes />
-                    <p class="texto-2">"Siguiente paso: decidir qué comparte cada área."</p>
-                    <div class="fila-h">
-                        <Boton texto="Definir permisos".to_string() variante=Variante::Primario al_hacer_clic=ir_a_permisos />
-                    </div>
                 </div>
                 <div class="pila">
                     <Tarjeta titulo="Dónde vive cada cosa".to_string()>
@@ -1302,6 +1301,32 @@ mod pruebas {
         assert_eq!(retraso_ms(true, 0, false), RETRASO_BASE);
         assert!(retraso_ms(true, 500, false) <= RETRASO_TOPE);
         assert!(retraso_ms(false, 500, false) <= RETRASO_SUELTO);
+    }
+
+    /// Lo que se pinta de verdad: el archivo sin su módulo de pruebas.
+    fn codigo_de_la_pagina() -> &'static str {
+        include_str!("mapa.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn definir_permisos_sale_arriba_en_computadora_y_una_sola_vez() {
+        let codigo = codigo_de_la_pagina();
+        // Una sola copia: arriba, junto a la introducción, y no solo en teléfono.
+        assert_eq!(codigo.matches("texto=\"Definir permisos\"").count(), 1);
+        assert!(
+            !codigo.contains("solo-telefono"),
+            "la copia de arriba no es solo-telefono"
+        );
+        let boton = codigo
+            .find("texto=\"Definir permisos\"")
+            .unwrap_or(usize::MAX);
+        let mapa = codigo.find("<MapaVivo").unwrap_or(0);
+        assert!(boton < mapa, "el botón va antes del mapa");
+        let siguiente = codigo.find(SIGUIENTE_PASO).unwrap_or(usize::MAX);
+        assert!(siguiente < mapa, "el siguiente paso se lee antes del mapa");
     }
 
     #[test]

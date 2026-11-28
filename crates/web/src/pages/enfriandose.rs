@@ -236,8 +236,22 @@ pub(super) fn usar_listo() -> ReadSignal<bool> {
     listo
 }
 
+/// Lo que se lee tras descartar una acción (el mensaje corto que se anuncia).
+pub(super) const MENSAJE_DESCARTADO: &str = "Lo descartaste. No salió nada.";
+
+/// El mensaje corto de una acción ya resuelta. En reposo no hay texto que anunciar.
+pub(super) fn mensaje_del_paso(revision: Revision, resultado: &str) -> Option<(String, Tono)> {
+    match revision {
+        Revision::Pendiente => None,
+        Revision::Aprobada => Some((resultado.to_string(), Tono::Bien)),
+        Revision::Descartada => Some((MENSAJE_DESCARTADO.to_string(), Tono::Neutro)),
+    }
+}
+
 /// Botón que abre el panel de aprobación de una acción. Después de aprobar muestra qué pasó
-/// (y que el envío es de Sofía); después de descartar permite deshacer.
+/// (y que el envío es de Sofía); después de descartar permite deshacer. Solo el mensaje corto es
+/// región viva (montada desde el principio para que se anuncie y vacía en reposo): los botones y
+/// las tarjetas no se anuncian.
 /// "principal" marca la acción principal de la pantalla (solo una por pantalla).
 #[component]
 pub(super) fn AccionRevisable(
@@ -256,6 +270,7 @@ pub(super) fn AccionRevisable(
         )
     });
     let resultado = texto_resultado(&accion);
+    let mensaje = Memo::new(move |_| mensaje_del_paso(revision.get(), &resultado));
     let variante = if principal {
         Variante::Primario
     } else {
@@ -275,7 +290,18 @@ pub(super) fn AccionRevisable(
     let deshacer = Callback::new(move |()| deshacer_descarte(estado, &id_deshacer));
 
     view! {
-        <div class="fila-h" aria-live="polite">
+        <div class="fila-h">
+            // El mensaje va primero cuando existe; vacío sale del flujo y no deja hueco en la fila.
+            <span
+                role="status"
+                style=move || {
+                    if mensaje.with(Option::is_some) { "order: -1" } else { "position: absolute" }
+                }
+            >
+                {move || {
+                    mensaje.get().map(|(t, tono)| view! { <Estado texto=t tono=tono /> })
+                }}
+            </span>
             {move || match revision.get() {
                 Revision::Pendiente => {
                     let accion = accion.clone();
@@ -298,12 +324,9 @@ pub(super) fn AccionRevisable(
                     }
                         .into_any()
                 }
-                Revision::Aprobada => {
-                    view! { <Estado texto=resultado.clone() tono=Tono::Bien /> }.into_any()
-                }
+                Revision::Aprobada => ().into_any(),
                 Revision::Descartada => {
                     view! {
-                        <Estado texto="Lo descartaste. No salió nada.".to_string() tono=Tono::Neutro />
                         <Boton
                             texto="Deshacer".to_string()
                             variante=Variante::Fantasma
@@ -747,5 +770,47 @@ mod pruebas_a15 {
     fn sin_valor_en_juego_solo_dice_cuantos_y_no_tiene_raya_larga() {
         assert_eq!(resumen_compacto(2, 0), "2 en silencio");
         assert!(!resumen_compacto(2, 5_000_000).contains('\u{2014}'));
+    }
+}
+
+#[cfg(test)]
+mod pruebas_a38 {
+    use super::*;
+
+    #[test]
+    fn un_paso_en_reposo_no_lleva_texto_vivo_y_resuelto_dice_lo_que_paso() {
+        let resultado = "Quedó en la Bandeja de Sofía.";
+        assert_eq!(mensaje_del_paso(Revision::Pendiente, resultado), None);
+        assert_eq!(
+            mensaje_del_paso(Revision::Aprobada, resultado),
+            Some((resultado.to_string(), Tono::Bien))
+        );
+        assert_eq!(
+            mensaje_del_paso(Revision::Descartada, resultado),
+            Some((MENSAJE_DESCARTADO.to_string(), Tono::Neutro))
+        );
+        assert_eq!(MENSAJE_DESCARTADO, "Lo descartaste. No salió nada.");
+        assert!(!MENSAJE_DESCARTADO.contains('\u{2014}'));
+    }
+
+    #[test]
+    fn la_accion_revisable_solo_anuncia_su_mensaje_corto() {
+        let fuente = include_str!("enfriandose.rs");
+        let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
+        let componente = sin_pruebas
+            .split("fn AccionRevisable")
+            .nth(1)
+            .and_then(|s| s.split("// ----").next())
+            .unwrap_or_default();
+        assert!(!componente.is_empty());
+        assert!(
+            !componente.contains("aria-live"),
+            "el contenedor de botones y tarjetas no es region viva"
+        );
+        assert_eq!(
+            componente.matches("role=\"status\"").count(),
+            1,
+            "una sola region viva: el mensaje corto, montado desde el principio"
+        );
     }
 }

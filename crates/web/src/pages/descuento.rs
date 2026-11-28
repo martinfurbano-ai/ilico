@@ -130,6 +130,11 @@ pub(super) fn salida_de_cartera(reglas: &[ReglaCompartir]) -> SalidaCartera {
     }
 }
 
+/// Lo que se lee cuando Martín ya dijo que no (también en la tarjeta de cartera de /inicio).
+pub(super) const MARTIN_NO_COMPARTE: &str = "Martín no comparte la cartera con Ventas.";
+/// Lo que se lee cuando el nivel es Nunca: el cambio se hace en Permisos (también en /inicio).
+pub(super) const CAMBIA_EL_NIVEL: &str = "Cambia el nivel de la cartera en Permisos.";
+
 /// Lo que dice la tarjeta "Todavía no veo la cartera" en cada salida.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TextoBloqueo {
@@ -148,7 +153,7 @@ fn texto_de_bloqueo(salida: SalidaCartera) -> TextoBloqueo {
             permisos_primario: false,
         },
         SalidaCartera::Rechazada => TextoBloqueo {
-            estado: "Martín no comparte la cartera con Ventas.",
+            estado: MARTIN_NO_COMPARTE,
             ayuda: SIN_NUMERO,
             permisos_primario: true,
         },
@@ -211,7 +216,7 @@ fn condicion_visible(
     }
     Some(match salida {
         SalidaCartera::Rechazada => "Que Martín comparta la cartera con Ventas.".to_string(),
-        SalidaCartera::EnNunca => "Cambia el nivel de la cartera en Permisos.".to_string(),
+        SalidaCartera::EnNunca => CAMBIA_EL_NIVEL.to_string(),
         SalidaCartera::PedirAqui | SalidaCartera::Otro => condicion,
     })
 }
@@ -354,6 +359,12 @@ fn recomendado_texto(pct: u8, cartera_visible: bool) -> (String, Tono) {
 
 /// Lo que dice el aviso de arriba mientras Martín (finanzas) mira el pedido.
 const AVISO_ESPERA: &str = "Martín (finanzas) está mirando tu pedido";
+
+/// ¿El aviso de espera de Martín se calla? Sí cuando el pedido ya salió: entonces se anuncia
+/// "Quedó en la Bandeja" y los dos avisos juntos competirían.
+fn espera_sin_voz(revision_del_pedido: Revision) -> bool {
+    revision_del_pedido == Revision::Aprobada
+}
 
 /// Qué hacer con un pedido de la cartera según en qué va.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -933,16 +944,29 @@ fn CarteraBloqueada(nombre: String, pedido_id: Option<String>) -> impl IntoView 
             .with(|r| texto_de_bloqueo(salida_de_cartera(r)))
     };
     // Mientras Martín mira el pedido no hay nada que hacer en Permisos: solo se espera.
-    let esperando = move || {
-        pedido_id
-            .as_ref()
-            .is_some_and(|id| estado.esperando_si.with(|e| e.iter().any(|x| x == id)))
+    let esperando = {
+        let pedido_id = pedido_id.clone();
+        move || {
+            pedido_id
+                .as_ref()
+                .is_some_and(|id| estado.esperando_si.with(|e| e.iter().any(|x| x == id)))
+        }
+    };
+    // Si el pedido ya salió, su mensaje ("Quedó en la Bandeja") es el que se anuncia.
+    let sin_voz = move || {
+        pedido_id.as_ref().is_some_and(|id| {
+            espera_sin_voz(revision_de(
+                &estado.acciones_aprobadas.get(),
+                &estado.acciones_descartadas.get(),
+                id,
+            ))
+        })
     };
     view! {
         <Tarjeta titulo=format!("Todavía no veo la cartera de {nombre}")>
             {move || {
                 if esperando() {
-                    return view! { <Pensando texto=AVISO_ESPERA.to_string() mudo=true /> }.into_any();
+                    return view! { <Pensando texto=AVISO_ESPERA.to_string() mudo=sin_voz() /> }.into_any();
                 }
                 let t = texto();
                 let clase = if t.permisos_primario {
@@ -1859,14 +1883,33 @@ mod pruebas {
     #[test]
     fn la_espera_de_martin_no_compite_con_la_caja_de_la_bandeja() {
         // El aviso de espera y "Quedó en la Bandeja" salen a la vez al mandar sin cartera:
-        // solo uno puede ser región viva.
+        // solo uno puede ser región viva. Mientras el pedido no sale (o se descartó), el aviso
+        // de espera sí se anuncia.
+        assert!(espera_sin_voz(Revision::Aprobada));
+        assert!(!espera_sin_voz(Revision::Pendiente));
+        assert!(!espera_sin_voz(Revision::Descartada));
+    }
+
+    #[test]
+    fn solo_el_mensaje_corto_es_region_viva_y_no_las_tarjetas_de_los_pasos() {
         let fuente = include_str!("descuento.rs");
         let sin_pruebas = fuente.split("#[cfg(test)]").next().unwrap_or_default();
-        let linea = sin_pruebas
-            .lines()
-            .find(|l| l.contains("<Pensando texto=AVISO_ESPERA"))
-            .expect("el aviso de espera sigue en la tarjeta de cartera cerrada");
-        assert!(linea.contains("mudo"), "{linea}");
+        // Cada paso usa el componente compartido, que solo anuncia su mensaje corto.
+        assert!(
+            sin_pruebas.contains("<AccionRevisable"),
+            "los pasos usan el componente compartido"
+        );
+        assert!(
+            !sin_pruebas.contains("RevisionDelPaso"),
+            "no queda una copia local del componente"
+        );
+        assert!(
+            !sin_pruebas.contains("aria-live"),
+            "usa role=status en el mensaje"
+        );
+        // Una sola región aquí: el aviso de arriba ("Martín dijo que sí"). La del mensaje del
+        // paso vive en AccionRevisable (enfriandose.rs) y su prueba vigila que sea una sola.
+        assert_eq!(sin_pruebas.matches("role=\"status\"").count(), 1);
     }
 
     #[test]
