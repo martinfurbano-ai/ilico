@@ -15,6 +15,7 @@ use memoria::permisos::nivel_para;
 
 use crate::components::{
     AppShell, Avatar, ChipFuente, Cifra, Encabezado, Estado, PanelAprobacion, Tarjeta,
+    sin_cortes_en_codigos,
 };
 use crate::estado::EstadoApp;
 
@@ -577,8 +578,8 @@ pub fn FilaAccion(
         <div class="fila" style="flex-wrap: wrap; align-items: flex-start">
             <Avatar nombre=accion.agente.clone() agente=true />
             <div class="fila-cuerpo">
-                <span class="fila-titulo">{accion.asunto.clone()}</span>
-                <span class="fila-sub">{subtitulo}</span>
+                <span class="fila-titulo">{sin_cortes_en_codigos(&accion.asunto)}</span>
+                <span class="fila-sub">{sin_cortes_en_codigos(&subtitulo)}</span>
                 {resultado}
             </div>
             {accion_fila}
@@ -681,8 +682,8 @@ pub fn Inicio() -> impl IntoView {
         .map(|e| {
             view! {
                 <div class="pila">
-                    <span class="fila-titulo">{e.titulo}</span>
-                    <p class="texto-2">{e.detalle}</p>
+                    <span class="fila-titulo">{sin_cortes_en_codigos(&e.titulo)}</span>
+                    <p class="texto-2">{sin_cortes_en_codigos(&e.detalle)}</p>
                     <ChipFuente cita=e.cita />
                 </div>
             }

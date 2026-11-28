@@ -26,6 +26,7 @@ use super::enfriandose::{
 use super::visita::Puntos;
 use crate::components::{
     AppShell, ChipFuente, DeDondeSalio, Encabezado, Estado, Fila, Pensando, Tarjeta,
+    sin_cortes_en_codigos,
 };
 use crate::estado::{ESPERA_BANDEJA_MS, EstadoApp};
 
@@ -805,7 +806,7 @@ fn Veredicto(
         view! {
             <div class="tarjeta-plana pila">
                 <span class="etiqueta">"Condición"</span>
-                <p class="texto">{c}</p>
+                <p class="texto">{sin_cortes_en_codigos(&c)}</p>
             </div>
         }
     });
@@ -815,7 +816,7 @@ fn Veredicto(
         <section class="tarjeta subir" aria-labelledby=ID_VEREDICTO>
             <span class="etiqueta">"Lo que recomienda tu cerebro"</span>
             <h2 class="titulo-l" id=ID_VEREDICTO tabindex="-1" style="outline: none">
-                {decision.veredicto}
+                {sin_cortes_en_codigos(&decision.veredicto)}
             </h2>
             <div class="fila-h" style="gap: 32px">
                 <div class="pila" style="gap: 4px">
@@ -927,8 +928,8 @@ fn PasoAccion(
     view! {
         <div class="pila">
             <span class="etiqueta">{format!("Paso {numero}")}</span>
-            <span class="fila-titulo">{titulo}</span>
-            <span class="fila-sub">{detalle}</span>
+            <span class="fila-titulo">{sin_cortes_en_codigos(&titulo)}</span>
+            <span class="fila-sub">{sin_cortes_en_codigos(&detalle)}</span>
             <AccionRevisable accion=accion texto=boton principal=principal />
         </div>
     }
@@ -1062,7 +1063,7 @@ fn Comite(decisiones: Vec<Decision>) -> impl IntoView {
             let cita = cita_decision(&d);
             view! {
                 <div class="pila">
-                    <p class="texto">{d.titulo}</p>
+                    <p class="texto">{sin_cortes_en_codigos(&d.titulo)}</p>
                     <div class="fuentes">
                         <ChipFuente cita=cita />
                     </div>

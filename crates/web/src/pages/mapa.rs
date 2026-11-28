@@ -451,6 +451,15 @@ fn id_de_fuente(m: &MapaDatos, fuente: Fuente) -> Option<String> {
         .map(|n| n.id.clone())
 }
 
+/// Versión de la nota para pantalla angosta: el chip de fuente mide un tercio de la tarjeta y la
+/// nota larga no cabe en una línea de 12 letras. Solo "Conectada por Laura" se acorta.
+fn nota_corta(nota: &'static str) -> &'static str {
+    match nota {
+        "Conectada por Laura" => "Por Laura",
+        otra => otra,
+    }
+}
+
 /// Lo que dice una fuente que no está entre las que Sofía usa. Las seis de Laura sí están
 /// conectadas; solo las demás (Zoom) están sin conectar. "No la usas" se dice solo cuando Sofía ya
 /// respondió la pregunta de fuentes y la dejó apagada: antes sería afirmar algo que no dijo.
@@ -592,7 +601,12 @@ pub fn MapaVivo(
                     aria-label=move || format!("{}, {}", nombre_corto(fuente), nota())
                 >
                     <span class="fila-titulo">{nombre_corto(fuente)}</span>
-                    <span class="texto-3">{nota}</span>
+                    <span class="texto-3">
+                        <span class="texto-largo">{nota}</span>
+                        <span class="texto-corto" aria-hidden="true">
+                            {move || nota_corta(nota())}
+                        </span>
+                    </span>
                 </div>
             }
             .into_any();
@@ -942,6 +956,26 @@ mod pruebas {
             assert_eq!(nota, "Conectada por Laura", "{f:?}");
             assert!(!nota.contains("No la usas"));
         }
+    }
+
+    #[test]
+    fn toda_nota_de_fuente_tiene_version_corta_de_doce_letras_o_menos() {
+        for f in [Fuente::Zoom, Fuente::Gmail, Fuente::Slack] {
+            for respondida in [false, true] {
+                let larga = nota_sin_usar(f, respondida);
+                let corta = nota_corta(larga);
+                assert!(corta.chars().count() <= 12, "{corta:?}");
+                assert!(!corta.is_empty());
+                assert!(!corta.contains('\u{2014}'));
+                assert!(
+                    corta == larga || larga.ends_with("Laura"),
+                    "{larga:?} {corta:?}"
+                );
+            }
+        }
+        assert_eq!(nota_corta("Conectada por Laura"), "Por Laura");
+        assert_eq!(nota_corta("No la usas"), "No la usas");
+        assert_eq!(nota_corta("Sin conectar"), "Sin conectar");
     }
 
     #[test]

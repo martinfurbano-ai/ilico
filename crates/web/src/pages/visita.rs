@@ -19,6 +19,7 @@ use super::enfriandose::{
 };
 use crate::components::{
     AppShell, Avatar, Cifra, DeDondeSalio, Encabezado, Estado, Fila, Pensando, Tarjeta,
+    sin_cortes_en_codigos,
 };
 use crate::estado::EstadoApp;
 
@@ -313,7 +314,7 @@ fn CuerpoVisita(datos: DatosVisita) -> impl IntoView {
                 <Tarjeta titulo="Qué compran".to_string()>
                     <Puntos items=brief.que_compran.clone() vacio="Todavía no hay compras registradas." />
                     {match ultimo_pedido {
-                        Some(linea) => view! { <p class="texto-2">{linea}</p> }.into_any(),
+                        Some(linea) => view! { <p class="texto-2">{sin_cortes_en_codigos(&linea)}</p> }.into_any(),
                         None => {
                             view! { <p class="texto-3">"Todavía no ha hecho pedidos con nosotros."</p> }
                                 .into_any()
@@ -344,7 +345,7 @@ pub(super) fn Puntos(
     }
     let filas = items
         .into_iter()
-        .map(|i| view! { <li class="texto" style=ESTILO_ITEM>{i}</li> })
+        .map(|i| view! { <li class="texto" style=ESTILO_ITEM>{sin_cortes_en_codigos(&i)}</li> })
         .collect_view();
     if numerada {
         return view! { <ol style=ESTILO_LISTA>{filas}</ol> }.into_any();
@@ -364,8 +365,8 @@ fn Hallazgos(hallazgos: Vec<Hallazgo>) -> impl IntoView {
             view! {
                 <div class="pila">
                     <Estado texto=etiqueta_tono(h.tono).to_string() tono=h.tono />
-                    <span class="fila-titulo">{h.titulo}</span>
-                    <p class="texto-2">{h.detalle}</p>
+                    <span class="fila-titulo">{sin_cortes_en_codigos(&h.titulo)}</span>
+                    <p class="texto-2">{sin_cortes_en_codigos(&h.detalle)}</p>
                     <DeDondeSalio citas=h.fuentes />
                 </div>
             }

@@ -17,7 +17,7 @@ use memoria::motor::{hallazgos_primer_dia, mapa};
 
 use crate::components::{
     AppShell, Boton, DeDondeSalio, Encabezado, Estado, Fila, PanelAprobacion, Pensando, Tarjeta,
-    Variante,
+    Variante, sin_cortes_en_codigos,
 };
 use crate::estado::EstadoApp;
 use archivos::SeccionArchivos;
@@ -419,8 +419,8 @@ fn vista_hallazgo(h: Hallazgo, abrir: Callback<Accion>) -> impl IntoView {
     });
     view! {
         <Estado texto=etiqueta_tono(h.tono).to_string() tono=h.tono />
-        <h3 class="titulo-m">{h.titulo.clone()}</h3>
-        <p class="texto-2">{h.detalle.clone()}</p>
+        <h3 class="titulo-m">{sin_cortes_en_codigos(&h.titulo)}</h3>
+        <p class="texto-2">{sin_cortes_en_codigos(&h.detalle)}</p>
         <DeDondeSalio citas=h.fuentes.clone() />
         <div class="fila-h">
             {boton}

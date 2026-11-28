@@ -8,6 +8,7 @@ use memoria::model::ArchivoCerebro;
 
 use super::fuentes_efectivas;
 use super::markdown::{Bloque, Lectura, Trozo, lectura_en_espanol, leer};
+use crate::components::sin_cortes_en_codigos;
 use crate::estado::{EstadoApp, RespuestaEntrevista};
 
 /// El primero que se abre solo: el que Claude carga al empezar cada sesión.
@@ -228,11 +229,11 @@ fn vista_trozos(trozos: Vec<Trozo>) -> impl IntoView {
     trozos
         .into_iter()
         .map(|t| match t {
-            Trozo::Texto(s) => s.into_any(),
-            Trozo::Negrita(s) => view! { <strong>{s}</strong> }.into_any(),
-            Trozo::Cursiva(s) => view! { <em>{s}</em> }.into_any(),
+            Trozo::Texto(s) => sin_cortes_en_codigos(&s).into_any(),
+            Trozo::Negrita(s) => view! { <strong>{sin_cortes_en_codigos(&s)}</strong> }.into_any(),
+            Trozo::Cursiva(s) => view! { <em>{sin_cortes_en_codigos(&s)}</em> }.into_any(),
             Trozo::Enlace(s) => {
-                view! { <span class="mono" style="color: var(--acento-texto, var(--acento))">{s}</span> }.into_any()
+                view! { <span class="mono" style="color: var(--acento-texto, var(--acento))">{sin_cortes_en_codigos(&s)}</span> }.into_any()
             }
         })
         .collect_view()

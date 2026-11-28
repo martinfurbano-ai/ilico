@@ -30,6 +30,29 @@ pub enum TamanoAvatar {
     Grande,
 }
 
+/// El mismo texto con el guion de los códigos (FAC-1019) cambiado por el guion no separable
+/// U+2011, para que en pantalla angosta el código no se parta en "FAC-" y "1019". Solo cambia el
+/// guion que va entre una letra mayúscula y una cifra; se usa al mostrar, nunca en lo guardado ni
+/// en lo que se busca.
+pub fn sin_cortes_en_codigos(texto: &str) -> String {
+    let letras: Vec<char> = texto.chars().collect();
+    letras
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let entre_mayuscula_y_cifra = c == '-'
+                && i > 0
+                && letras[i - 1].is_ascii_uppercase()
+                && letras.get(i + 1).is_some_and(char::is_ascii_digit);
+            if entre_mayuscula_y_cifra {
+                '\u{2011}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Alto mínimo táctil de 44 px (la hoja de estilos todavía da 42 px a .boton y 41 px a .nav-item).
 pub(crate) const ALTO_TACTIL: &str = "min-height: 44px";
 const RUTA_PREGUNTALE: &str = "/preguntale";
@@ -280,8 +303,8 @@ pub fn Encabezado(
     view! {
         <header class="encabezado subir">
             <span class="etiqueta">{etiqueta}</span>
-            <h1 class="titulo-xl">{titulo}</h1>
-            {bajada.map(|b| view! { <p class="bajada">{b}</p> })}
+            <h1 class="titulo-xl">{sin_cortes_en_codigos(&titulo)}</h1>
+            {bajada.map(|b| view! { <p class="bajada">{sin_cortes_en_codigos(&b)}</p> })}
         </header>
     }
 }
@@ -291,7 +314,7 @@ pub fn Tarjeta(#[prop(optional)] titulo: Option<String>, children: Children) -> 
     let nombre = titulo.clone();
     view! {
         <section class="tarjeta subir" aria-label=nombre>
-            {titulo.map(|t| view! { <h2 class="titulo-m">{t}</h2> })}
+            {titulo.map(|t| view! { <h2 class="titulo-m">{sin_cortes_en_codigos(&t)}</h2> })}
             {children()}
         </section>
     }
@@ -338,7 +361,7 @@ pub fn Estado(texto: String, tono: Tono) -> impl IntoView {
         Tono::Riesgo => "estado estado-riesgo",
         Tono::Neutro => "estado",
     };
-    view! { <span class=clase>{texto}</span> }
+    view! { <span class=clase>{sin_cortes_en_codigos(&texto)}</span> }
 }
 
 /// Avatar con iniciales. Los honguitos (agente = true) usan el orbe de color.
@@ -372,8 +395,8 @@ pub fn Fila(titulo: String, subtitulo: String, children: Children) -> impl IntoV
     view! {
         <div class="fila">
             <div class="fila-cuerpo">
-                <span class="fila-titulo">{titulo}</span>
-                <span class="fila-sub">{subtitulo}</span>
+                <span class="fila-titulo">{sin_cortes_en_codigos(&titulo)}</span>
+                <span class="fila-sub">{sin_cortes_en_codigos(&subtitulo)}</span>
             </div>
             {children()}
         </div>
@@ -565,8 +588,8 @@ pub fn ChipFuente(cita: Cita) -> impl IntoView {
     view! {
         <span class="chip-fuente">
             <Icono forma=Forma::DeFuente(cita.fuente) pequeno=true nombre=nombre.to_string() />
-            <span>{cita.ubicacion}</span>
-            {detalle.map(|d| view! { <span class="mono">{d}</span> })}
+            <span>{sin_cortes_en_codigos(&cita.ubicacion)}</span>
+            {detalle.map(|d| view! { <span class="mono">{sin_cortes_en_codigos(&d)}</span> })}
         </span>
     }
 }
@@ -742,7 +765,7 @@ fn CuerpoAprobacion(
                 />
             </div>
             <h2 class="titulo-m" id=ID_TITULO_APROBACION>
-                {accion.asunto.clone()}
+                {sin_cortes_en_codigos(&accion.asunto)}
             </h2>
             <dl class="campo">
                 <dt>"Para"</dt>
@@ -765,7 +788,7 @@ fn CuerpoAprobacion(
                     }
                     .into_any()
                 } else {
-                    view! { <div class="borrador">{move || texto.get()}</div> }.into_any()
+                    view! { <div class="borrador">{move || sin_cortes_en_codigos(&texto.get())}</div> }.into_any()
                 }
             }}
             <DeDondeSalio citas=accion.fuentes.clone() />
@@ -1071,6 +1094,48 @@ pub fn AppShell(children: Children) -> impl IntoView {
 
 #[cfg(test)]
 mod pruebas {
+    #[test]
+    fn un_codigo_de_factura_no_se_parte_en_el_guion() {
+        use super::sin_cortes_en_codigos;
+        let con = sin_cortes_en_codigos("Recordatorio de pago, FAC-1019");
+        assert_eq!(con, "Recordatorio de pago, FAC\u{2011}1019");
+        assert!(!con.contains('-'));
+        assert_eq!(
+            sin_cortes_en_codigos("FAC-1019 y FAC-1032 vencen"),
+            "FAC\u{2011}1019 y FAC\u{2011}1032 vencen"
+        );
+    }
+
+    #[test]
+    fn solo_cambia_el_guion_entre_mayuscula_y_cifra() {
+        use super::sin_cortes_en_codigos;
+        for intacto in [
+            "café-bar",
+            "Laura-2",
+            "fac-1019",
+            "Pre-pago",
+            "28-11",
+            "2-A",
+            "FAC - 1019",
+            "ida-y-vuelta",
+            "",
+            "Sin códigos aquí.",
+        ] {
+            assert_eq!(sin_cortes_en_codigos(intacto), intacto);
+        }
+    }
+
+    #[test]
+    fn sin_cortes_devuelve_un_texto_nuevo_y_no_toca_la_entrada() {
+        use super::sin_cortes_en_codigos;
+        let original = String::from("Paga la FAC-1019 hoy");
+        let copia = original.clone();
+        let nuevo = sin_cortes_en_codigos(&original);
+        assert_eq!(original, copia);
+        assert_ne!(nuevo, original);
+        assert_eq!(nuevo.chars().count(), original.chars().count());
+    }
+
     #[test]
     fn detalle_visible_oculta_lo_que_repite_la_ubicacion() {
         use super::detalle_visible;
