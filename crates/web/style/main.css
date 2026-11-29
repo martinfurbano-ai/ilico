@@ -624,3 +624,5 @@ button.chip-fuente .texto-3 { color: var(--tinta-2); }
 }
 /* Pantallas de 320 px: los botones largos parten su texto en vez de desbordar */
 @media (max-width: 380px) { .boton { white-space: normal; text-align: center; padding-block: 8px; } }
+/* Margen sobre los 44 px táctiles en la barra de la entrevista (el redondeo a subpíxeles los dejaba en 43,9) */
+.acciones-fijas .boton { min-height: 46px; }
