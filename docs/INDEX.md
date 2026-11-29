@@ -51,3 +51,6 @@ Coordinador (sesión principal): este índice, CONCEPTO, CONTRATOS, style/main.c
 
 ## Estado
 Ver docs/status/. El coordinador resume aquí.
+
+- 29 nov 2026: la compuerta revision-ux pasó en la ronda 13 (UX, UI y código en la misma ronda, objectivePass true) sobre la versión adf08eec del Worker, commit 21f8092. 482 pruebas en verde (157 memoria, 325 web), clippy -D warnings limpio nativo y wasm.
+- Mejoras abiertas, de gravedad media, que no bloquean: botón "Ir a Permisos" en la tarjeta de Café Altura de /primer-dia (RUTA_PERMISOS ya existe en primer_dia.rs); estado vacío del mapa en escritorio en la pregunta 1 de la entrevista; nombres de cliente cortados con elipsis en el mapa a 1024 y 320 px.
