@@ -574,6 +574,21 @@ fn dentro_del_selector(ev: &web_sys::MouseEvent) -> bool {
         .is_some()
 }
 
+/// Qué hacer cuando cambia el fondo: cerrar el menú y, si estaba abierto, devolver el foco al botón.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TrasCambiarFondo {
+    cerrar: bool,
+    enfocar_boton: bool,
+}
+
+/// `hubo_cambio` es falso la primera vez que corre el efecto (el fondo no cambió todavía).
+fn tras_cambiar_fondo(hubo_cambio: bool, menu_abierto: bool) -> TrasCambiarFondo {
+    TrasCambiarFondo {
+        cerrar: hubo_cambio,
+        enfocar_boton: hubo_cambio && menu_abierto,
+    }
+}
+
 /// Boton "Fondo" y su menu: 8 fondos predefinidos y subir una imagen propia.
 #[component]
 pub fn SelectorFondo() -> impl IntoView {
@@ -582,11 +597,18 @@ pub fn SelectorFondo() -> impl IntoView {
     let boton = NodeRef::<html::Button>::new();
     let entrada = NodeRef::<html::Input>::new();
 
-    // Cierra al elegir (cuando cambia el fondo; si falla una imagen no cambia y se ve el aviso).
+    // Cierra al elegir (cuando cambia el fondo; si falla una imagen no cambia y se ve el aviso) y
+    // devuelve el foco a "Fondo", como Escape.
     Effect::new(move |previo: Option<()>| {
         fondo.actual.track();
-        if previo.is_some() {
+        let accion = tras_cambiar_fondo(previo.is_some(), abierto.get_untracked());
+        if accion.cerrar {
             abierto.set(false);
+        }
+        if accion.enfocar_boton
+            && let Some(b) = boton.get_untracked()
+        {
+            let _ = b.focus();
         }
     });
 
@@ -723,6 +745,26 @@ pub fn SelectorFondo() -> impl IntoView {
 
 #[cfg(test)]
 mod pruebas {
+    #[test]
+    fn al_elegir_un_fondo_el_menu_se_cierra_y_el_foco_vuelve_al_boton() {
+        // Al cambiar el fondo con el menú abierto: se cierra y el foco vuelve a "Fondo", como con
+        // Escape, para que quien usa teclado no caiga al principio de la página.
+        assert_eq!(
+            super::tras_cambiar_fondo(true, true),
+            super::TrasCambiarFondo { cerrar: true, enfocar_boton: true }
+        );
+        // Con el menú cerrado (por ejemplo al cargar el fondo guardado) no se toca el foco.
+        assert_eq!(
+            super::tras_cambiar_fondo(true, false),
+            super::TrasCambiarFondo { cerrar: true, enfocar_boton: false }
+        );
+        // La primera vez que corre el efecto no hubo cambio.
+        assert_eq!(
+            super::tras_cambiar_fondo(false, true),
+            super::TrasCambiarFondo { cerrar: false, enfocar_boton: false }
+        );
+    }
+
     #[test]
     fn la_nota_de_contraste_no_habla_de_numeros() {
         assert_eq!(

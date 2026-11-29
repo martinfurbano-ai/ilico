@@ -354,7 +354,7 @@ button { font: inherit; color: inherit; }
   .lateral { display: none; }
   .superior { top: 10px; }
   .contenido { padding: 4px 6px 112px; gap: 16px; }
-  .dos-columnas { grid-template-columns: 1fr; }
+  .dos-columnas { grid-template-columns: minmax(0, 1fr); }
   .tarjeta { padding: 18px; border-radius: 20px; }
   .cifra { font-size: 36px; }
   .barra-inferior { display: flex; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 10; justify-content: space-around; padding: 6px; border-radius: 22px; background: var(--vidrio-fuerte); }
@@ -618,3 +618,9 @@ button.chip-fuente .texto-3 { color: var(--tinta-2); }
 .opcion[data-activa="false"] { background: transparent; color: var(--tinta-2); }
 /* "Deshacer" y otros botones de texto junto a un mensaje se ven tocables */
 .fila-h > .boton-fantasma { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+/* Ronda 13: en la entrevista el foco tampoco queda detrás de la barra "Continuar" (WCAG 2.4.11) */
+@media (max-width: 860px) {
+  html:has(.acciones-fijas) { scroll-padding-bottom: calc(72px + 12px + 64px + env(safe-area-inset-bottom) + 20px); }
+}
+/* Pantallas de 320 px: los botones largos parten su texto en vez de desbordar */
+@media (max-width: 380px) { .boton { white-space: normal; text-align: center; padding-block: 8px; } }
