@@ -92,8 +92,9 @@ pub fn TextoConCodigos(#[prop(into)] texto: String) -> impl IntoView {
         .collect_view()
 }
 
-/// Alto mínimo táctil de 44 px (la hoja de estilos todavía da 42 px a .boton y 41 px a .nav-item).
-pub(crate) const ALTO_TACTIL: &str = "min-height: 44px";
+/// Alto mínimo táctil. Es 46 y no 44: con el redondeo a subpíxeles un alto de 44 exactos a veces
+/// mide 43,99 y queda bajo el mínimo.
+pub(crate) const ALTO_TACTIL: &str = "min-height: 46px";
 const RUTA_PREGUNTALE: &str = "/preguntale";
 const ID_VISITA_RESPALDO: &str = "hotel-casa-verde";
 const ID_TITULO_APROBACION: &str = "aprobacion-titulo";

@@ -26,8 +26,9 @@ pub(super) const TOTAL_PREGUNTAS: usize = 5;
 const ID_SOFIA: &str = "sofia";
 /// Lo que tarda Celia en "leer" antes de la siguiente pregunta (que se note el trabajo, sin hacer esperar).
 const RETRASO_CELIA_MS: u64 = 900;
-/// Alto mínimo táctil de 44 px (la hoja de estilos da 40 px a .opcion). Se pide en docs/status/W2.md.
-const ALTO_TACTIL: &str = "min-height: 44px";
+/// Alto mínimo táctil (la hoja de estilos da 40 px a .opcion). Se pide en docs/status/W2.md. Es 46 y
+/// no 44: con el redondeo a subpíxeles un alto de 44 exactos a veces mide 43,99.
+const ALTO_TACTIL: &str = "min-height: 46px";
 /// El título que recibe el foco por código no dibuja aro y deja sitio bajo la barra fija.
 const FOCO_TITULO: &str = "outline: none; scroll-margin-top: 96px";
 /// 16 px evita que Safari del iPhone haga zoom al enfocar el campo.

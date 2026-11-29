@@ -31,7 +31,7 @@ const UMBRALES: [(i64, &str); 2] = [
 /// Pausa corta para que se vea al honguito trabajando antes de mostrar el resultado.
 const PAUSA_PENSANDO_MS: u64 = 600;
 /// Alto táctil mínimo de los controles que no son .boton.
-const ALTO_TACTIL: &str = "min-height: 44px";
+const ALTO_TACTIL: &str = "min-height: 46px";
 const LINEAS_BORRADOR: &str = "display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line";
 
 // ---------------------------------------------------------------------------
